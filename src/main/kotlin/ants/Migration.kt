@@ -53,15 +53,15 @@ private class OldAgent(val newName: String, val skills: List<String>, val level:
 
 /** The shipped Agents from before ADR 0027, by name. */
 private val OLD_AGENTS = mapOf(
-    "scout" to OldAgent("lead", listOf("search-knowledge"), 2),
-    "griller" to OldAgent("lead", listOf("grilling"), 3),
-    "planner" to OldAgent("lead", listOf("to-spec", "to-tickets"), 3),
-    "architect" to OldAgent("lead", emptyList(), 4),
-    "storyteller" to OldAgent("lead", listOf("walkthrough"), 2),
-    "implementer" to OldAgent("engineer", listOf("implement", "tdd", "code-review", "codebase-design"), 3),
-    "pr" to OldAgent("engineer", listOf("pr"), 2),
-    "answerer" to OldAgent("proxy", listOf("search-knowledge"), 2),
-    "knowledge" to OldAgent("librarian", listOf("update-knowledge", "init-vault", "search-knowledge"), 2),
+    "scout" to OldAgent("lead", listOf("search-knowledge"), 5),
+    "griller" to OldAgent("lead", listOf("grilling"), 9),
+    "planner" to OldAgent("lead", listOf("to-spec", "to-tickets"), 9),
+    "architect" to OldAgent("lead", emptyList(), 10),
+    "storyteller" to OldAgent("lead", listOf("walkthrough"), 5),
+    "implementer" to OldAgent("engineer", listOf("implement", "tdd", "code-review", "codebase-design"), 9),
+    "pr" to OldAgent("engineer", listOf("pr"), 5),
+    "answerer" to OldAgent("proxy", listOf("search-knowledge"), 5),
+    "knowledge" to OldAgent("librarian", listOf("update-knowledge", "init-vault", "search-knowledge"), 5),
 )
 
 /**

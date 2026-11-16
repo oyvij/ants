@@ -2,7 +2,7 @@
 id: a-engineer
 name: engineer
 description: Changes the clones with any tool, commits on their work branches, and opens pull requests. Works only in the Run workspace, and never pushes.
-level: 3
+level: 9
 skills: k-implement, k-tdd, k-code-review, k-codebase-design, k-pr
 tools: Read, Grep, Glob, Write, Edit, Bash, ProtectedCommand, Agent, TaskCreate, TaskGet, TaskList, TaskUpdate
 ---

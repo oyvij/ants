@@ -332,7 +332,7 @@ class RunPageTest : AntsTest() {
 
     @Test
     fun `each Agent Task on the Run page shows a chip with its CLI's icon, model name and effort bars, its detail on hover`() {
-        agentTask(claude, agent = "level: 4\n", retries = 3)
+        agentTask(claude, agent = "level: 10\n", retries = 3)
         claude.session("draft", done)
         val run = start("agent-task")
         eventually { assertContains(browser.get("/runs/$run").body, """id="state">Completed<""") }
@@ -346,7 +346,7 @@ class RunPageTest : AntsTest() {
 
     @Test
     fun `a Task that retried shows how many of its retries it took on its chip`() {
-        agentTask(claude, agent = "level: 4\n", retries = 3)
+        agentTask(claude, agent = "level: 11\n", retries = 3)
         claude.session("draft", 1, """{"type":"result","subtype":"error_max_turns","is_error":true,"session_id":"${'$'}SESSION"}""")
         claude.session("draft", done)
         val run = start("agent-task")

@@ -1914,7 +1914,7 @@ class BrowserTest : AntsTest() {
     @Test
     fun `on the Run page an Agent Task that retried shows its model chip with its badge, and its detail on hover`() = browse {
         val claude = FakeClaude()
-        agentTask(claude, agent = "level: 3\n", retries = 2)
+        agentTask(claude, agent = "level: 9\n", retries = 2)
         claude.session("draft", 1, """{"type":"result","subtype":"error_max_turns","is_error":true,"session_id":"${'$'}SESSION"}""")
         claude.session("draft", """{"type":"result","subtype":"success","is_error":false,"session_id":"${'$'}SESSION","structured_output":{"outcome":"done","summary":"Drafted.","output":{"text":"Hello"}}}""")
         http.import("agent-task.bpmn")

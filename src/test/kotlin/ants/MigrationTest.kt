@@ -298,9 +298,7 @@ class MigrationTest : AntsTest() {
     @Test
     fun `a saved Process and Templates naming old shipped Agents move to the new ones with the old Skills and level pinned, the old files kept`() {
         val assignment = property("ants.assignment", "Do it.")
-        // The architect gave its Task no Skills and ran on level 4; lead has six Skills and starts on 3.
         deployedByOlderAnts("old-architect", onAgent("old-architect", "a-architect", "architect", assignment))
-        // A Task listing its own Skills keeps them; pr ran on level 2, engineer starts on 3.
         val pr = home.resolve("templates/old-pr.bpmn").apply { writeText(onAgent("old_pr", "a-pr", "pr", assignment + property("ants.skills", "k-pr") + property("ants.name.k-pr", "pr"))) }
         // The implementer ran on engineer's level, so none is pinned.
         val implementer = home.resolve("templates/old-implementer.bpmn").apply { writeText(onAgent("old_implementer", "a-implementer", "implementer", assignment)) }
@@ -312,9 +310,9 @@ class MigrationTest : AntsTest() {
         assertEquals(2, versions.size) // the old version kept
         fun deployed(index: Int) = properties(repository.getProcessModel(versions[index].id)!!.readAllBytes().decodeToString())
         assertEquals(listOf("ants.agent" to "a-architect", "ants.name.a-architect" to "architect", "ants.assignment" to "Do it."), deployed(0))
-        assertEquals(listOf("ants.agent" to "a-lead", "ants.name.a-lead" to "lead", "ants.assignment" to "Do it.", "ants.skills" to "", "ants.level" to "4"), deployed(1))
+        assertEquals(listOf("ants.agent" to "a-lead", "ants.name.a-lead" to "lead", "ants.assignment" to "Do it.", "ants.skills" to "", "ants.level" to "10"), deployed(1))
         assertEquals(
-            listOf("ants.agent" to "a-engineer", "ants.name.a-engineer" to "engineer", "ants.assignment" to "Do it.", "ants.skills" to "k-pr", "ants.name.k-pr" to "pr", "ants.level" to "2"),
+            listOf("ants.agent" to "a-engineer", "ants.name.a-engineer" to "engineer", "ants.assignment" to "Do it.", "ants.skills" to "k-pr", "ants.name.k-pr" to "pr", "ants.level" to "5"),
             properties(pr.readText()),
         )
         val skills = listOf("implement", "tdd", "code-review", "codebase-design")
@@ -343,7 +341,7 @@ class MigrationTest : AntsTest() {
         migration.migrate()
         // The same Task drawn on lead, with the storyteller's Skill and level.
         browser.get("/processes")
-        val drawn = onAgent("on-lead", "a-lead", "lead", assignment + property("ants.skills", "k-walkthrough") + property("ants.name.k-walkthrough", "walkthrough") + property("ants.level", "2"))
+        val drawn = onAgent("on-lead", "a-lead", "lead", assignment + property("ants.skills", "k-walkthrough") + property("ants.name.k-walkthrough", "walkthrough") + property("ants.level", "5"))
         val deployed = browser.upload("/processes", "file", "on-lead.bpmn", drawn.toByteArray()).body
         assertFalse("role=\"alert\"" in deployed, deployed)
         settings(claude, "agent-tasks: 3\n")
