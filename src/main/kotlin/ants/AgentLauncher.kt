@@ -234,7 +234,7 @@ class AgentLauncher(
         val resume = (task.variables[SESSION] as? String)?.takeIf { task.variables[ACTION] == CONTINUE }
         var session = resume // a new one only once claude starts, so Continue never resumes a session claude never saw
         var transcript: Transcript.Writer? = null
-        var level: Int? = null
+        var nextLevel: Int? = null
         try {
             val run = runtime.createProcessInstanceQuery().processInstanceId(task.processInstanceId).singleResult()!!.rootProcessInstanceId
             val workspace = names.runWorkspace(run)
@@ -243,7 +243,7 @@ class AgentLauncher(
             val agent = Links(task.extensionProperties::get).agent(catalogue)
             val taskLevel = Level.of(task.extensionProperties[LEVEL])
             val onLevel = task.variables[REACHED_LEVEL] as? Int ?: agent.firstLevel(taskLevel)
-            level = onLevel
+            nextLevel = agent.ladder.above(onLevel)
             val launchLevel = agent.launchLevel(taskLevel, onLevel)
             if (hold(task, agent.cli)) return // keeping its choice for the launch after the reset
             runtime.removeVariablesLocal(task.executionId, listOf(ACTION, INSTRUCTION, SESSION, PERMISSION)) // the choice is used once
@@ -311,7 +311,7 @@ class AgentLauncher(
             if (stopping || cancelled) return
             if (e is Refused) runCatching { runtime.setVariableLocal(task.executionId, PERMISSION, e.request.json()) }
             if (e !is Stopped && e !is Refused) log.warn("Agent Task ${task.activityId} failed", e)
-            if (e !is Stopped && e !is Refused && level != null && retry(task, session, level, reason, (e as? Failed)?.details)) return
+            if (e !is Stopped && e !is Refused && nextLevel != null && retry(task, session, nextLevel, reason, (e as? Failed)?.details)) return
             incident(task, session, reason, (e as? Failed)?.details)
         }
     }
@@ -470,11 +470,11 @@ class AgentLauncher(
 
     private fun retries(task: LockedExternalTask): Int = task.variables[RETRIES] as? Int ?: 0
 
-    private fun retry(task: LockedExternalTask, session: String?, level: Int, reason: String, details: String?): Boolean = runCatching {
+    private fun retry(task: LockedExternalTask, session: String?, nextLevel: Int, reason: String, details: String?): Boolean = runCatching {
         val retries = retries(task)
         if (retries >= settings.retries()) return false
         val resume = session?.let { mapOf(ACTION to CONTINUE, INSTRUCTION to "Your last attempt failed: ${reason.removePrefix("[failed] ")}${details?.let { "\n\n$it" }.orEmpty()}\n\n$RETRY", SESSION to it) }.orEmpty()
-        runtime.setVariablesLocal(task.executionId, mapOf(REACHED_LEVEL to Level.above(level), RETRIES to retries + 1) + resume)
+        runtime.setVariablesLocal(task.executionId, mapOf(REACHED_LEVEL to nextLevel, RETRIES to retries + 1) + resume)
         externalTasks.handleFailure(task.id, WORKER, reason, null, 1, 0)
     }.onFailure { log.warn("Agent Task ${task.activityId} couldn't be retried", it) }.isSuccess
 

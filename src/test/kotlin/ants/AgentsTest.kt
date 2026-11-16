@@ -112,7 +112,7 @@ class AgentsTest : AntsTest() {
         assertEquals("---\nname: leveled\ncli: claude\ntools: Read\nmodel: claude-opus-5-5\nlevel: 4\n---\nThink hard.\n", withoutId(agents.resolve("leveled.md")))
         post("/agents/leveled", mapOf("name" to "leveled", "cli" to "claude", "tool.Read" to "on", "level" to "1", "instructions" to "Think hard."))
         assertEquals("---\nname: leveled\ncli: claude\ntools: Read\nlevel: 1\n---\nThink hard.\n", withoutId(agents.resolve("leveled.md")))
-        assertContains(post("/agents/leveled", mapOf("name" to "leveled", "cli" to "claude", "tool.Read" to "on", "level" to "6", "instructions" to "Think hard.")).body, "A level is 1 to 5, not 6.")
+        assertContains(post("/agents/leveled", mapOf("name" to "leveled", "cli" to "claude", "tool.Read" to "on", "level" to "13", "instructions" to "Think hard.")).body, "A level is 1 to 12, not 13.")
 
         val imported = import("deep.md", "---\nname: deep\nlevel: 3\nmodel: claude-sonnet-5-5\n---\nGo deep.\n")
         assertContains(imported, """<option value="3" selected>""")
@@ -121,12 +121,13 @@ class AgentsTest : AntsTest() {
     }
 
     @Test
-    fun `the form picks a level from 1 to 5, and can still pin a model ID beside it`() {
+    fun `the form picks a level from 1 to 12 on claude, and can still pin a model ID beside it`() {
         val blank = get(browser.newDraft("/agents"))
         assertContains(blank, """<select id="level" name="level">""")
         assertContains(blank, """<select id="codex-level" name="level">""")
+        assertContains(blank, """<option value="" selected>default · level 5, or the pinned model's</option>""")
         assertContains(blank, """<option value="" selected>default · level 2, or the pinned model's</option>""")
-        for (label in listOf("1 · haiku", "2 · sonnet medium", "3 · opus medium", "4 · opus high", "5 · opus max")) assertContains(blank, ">$label</option>")
+        for (label in listOf("1 · haiku low", "2 · haiku medium", "5 · sonnet medium", "9 · opus medium", "11 · opus xhigh", "12 · opus max")) assertContains(blank, ">$label</option>")
         assertContains(blank, """<option value="" selected>none · runs on its level</option>""")
     }
 

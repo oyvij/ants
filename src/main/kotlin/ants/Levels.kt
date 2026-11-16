@@ -7,40 +7,67 @@ data class Level(val model: String, val effort: String?) {
     val label: String get() = listOfNotNull(model, effort).joinToString(" ")
 
     companion object {
-        val RANGE: IntRange = 1..5
-        const val START = 2
-
-        private val CLAUDE: List<Level> = listOf(
-            Level("haiku", null),
-            Level("sonnet", "medium"),
-            Level("opus", "medium"),
-            Level("opus", "high"),
-            Level("opus", "max"),
-        )
-
         private const val CODEX_MINI = "gpt-5.1-codex-mini"
         private const val CODEX_MAIN = "gpt-5.2-codex"
 
-        private val CODEX: List<Level> = listOf(
-            Level(CODEX_MINI, "low"),
-            Level(CODEX_MAIN, "low"),
-            Level(CODEX_MAIN, "medium"),
-            Level(CODEX_MAIN, "high"),
-            Level(CODEX_MAIN, "xhigh"),
+        val CLAUDE: Ladder = Ladder(
+            levels = listOf(
+                Level("haiku", "low"),
+                Level("haiku", "medium"),
+                Level("haiku", "high"),
+                Level("sonnet", "low"),
+                Level("sonnet", "medium"),
+                Level("sonnet", "high"),
+                Level("sonnet", "max"),
+                Level("opus", "low"),
+                Level("opus", "medium"),
+                Level("opus", "high"),
+                Level("opus", "xhigh"),
+                Level("opus", "max"),
+            ),
+            start = 5,
+            families = linkedMapOf("haiku" to 2, "sonnet" to 5, "opus" to 9),
         )
 
-        private val FAMILIES: List<String> = listOf("haiku", "sonnet", "opus")
+        val CODEX: Ladder = Ladder(
+            levels = listOf(
+                Level(CODEX_MINI, "low"),
+                Level(CODEX_MAIN, "low"),
+                Level(CODEX_MAIN, "medium"),
+                Level(CODEX_MAIN, "high"),
+                Level(CODEX_MAIN, "xhigh"),
+            ),
+            start = 2,
+        )
+
+        private val LADDERS: List<Ladder> = listOf(CLAUDE, CODEX)
+
+        private val RANGE: IntRange = 1..LADDERS.maxOf(Ladder::top)
+
+        fun ladder(cli: String): Ladder = if (cli == "codex") CODEX else CLAUDE
 
         fun of(text: String?): Int? = text?.toIntOrNull()?.takeIf { it in RANGE }
 
-        fun claude(level: Int): Level = CLAUDE[level - 1]
-
-        fun codex(level: Int): Level = CODEX[level - 1]
-
-        fun above(level: Int): Int = minOf(level + 1, RANGE.last)
-
-        fun familyName(model: String): String = FAMILIES.firstOrNull { it in model } ?: model
-
-        fun family(model: String): Int? = FAMILIES.indexOfFirst { it in model }.takeIf { it >= 0 }?.plus(1)
+        fun familyName(model: String): String = CLAUDE.families.keys.firstOrNull { it in model } ?: model
     }
+}
+
+class Ladder(val levels: List<Level>, val start: Int, val families: Map<String, Int> = emptyMap()) {
+    val top: Int get() = levels.size
+
+    val range: IntRange get() = 1..top
+
+    val labels: Map<Int, String> get() = range.associateWith { at(it).label }
+
+    fun clamp(level: Int): Int = level.coerceIn(range)
+
+    fun at(level: Int): Level = levels[clamp(level) - 1]
+
+    fun above(level: Int): Int {
+        val on = clamp(level)
+        val nextFamily = families.values.firstOrNull { it > on && at(it).model != at(on).model }
+        return clamp(nextFamily ?: (on + 1))
+    }
+
+    fun family(model: String): Int? = families.entries.firstOrNull { it.key in model }?.value
 }
