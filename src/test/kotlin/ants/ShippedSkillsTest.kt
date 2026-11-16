@@ -62,8 +62,8 @@ class ShippedIdsTest {
     }
 
     @Test
-    fun `every shipped Agent starts on a level from 1 to 4, leaving 5 for escalation`() {
+    fun `every shipped Agent starts on a level from 1 to 11, leaving opus max, 12, for escalation`() {
         val levels: Map<String, Any?> = shipped.resolve("agents").listDirectoryEntries("*.md").associate { file -> file.nameWithoutExtension to frontmatter(file.readText()).first["level"] }
-        assertEquals(emptyMap(), levels.filterValues { it !in 1..4 })
+        assertEquals(emptyMap(), levels.filterValues { it !in 1..11 })
     }
 }

@@ -40,13 +40,9 @@ data class Level(val model: String, val effort: String?) {
             start = 2,
         )
 
-        private val LADDERS: List<Ladder> = listOf(CLAUDE, CODEX)
-
-        private val RANGE: IntRange = 1..LADDERS.maxOf(Ladder::top)
-
         fun ladder(cli: String): Ladder = if (cli == "codex") CODEX else CLAUDE
 
-        fun of(text: String?): Int? = text?.toIntOrNull()?.takeIf { it in RANGE }
+        fun of(text: String?): Int? = text?.toIntOrNull()?.takeIf { it >= 1 }
 
         fun familyName(model: String): String = CLAUDE.families.keys.firstOrNull { it in model } ?: model
     }

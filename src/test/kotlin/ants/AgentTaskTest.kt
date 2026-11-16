@@ -326,6 +326,13 @@ class AgentTaskTest : AntsTest() {
     }
 
     @Test
+    fun `an Agent on a level above claude's top launches at opus max`() {
+        agentTask()
+        claude.session("draft", done)
+        assertEquals("opus" to "max", modelAndEffort("level: 13\n"))
+    }
+
+    @Test
     fun `an Agent naming a model and no level starts on its model's medium`() {
         agentTask()
         claude.session("draft", done)
