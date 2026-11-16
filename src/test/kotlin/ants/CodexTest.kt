@@ -136,6 +136,12 @@ class CodexTest : AntsTest() {
     }
 
     @Test
+    fun `a codex Agent or Task on a level above codex's top launches at its top`() {
+        assertEquals("gpt-5.2-codex" to "xhigh", modelAndEffort("level: 9\n"))
+        assertEquals("gpt-5.2-codex" to "xhigh", modelAndEffort("level: 1\n", """<operaton:property name="ants.level" value="12" />"""))
+    }
+
+    @Test
     fun `a codex Agent with neither level nor model launches on level 2`() {
         assertEquals("gpt-5.2-codex" to "low", modelAndEffort(""))
     }
