@@ -5680,6 +5680,35 @@ class BrowserTest : AntsTest() {
         eventually { assertContains(file.readText(), "cli: codex\nskills: kept, chip-skill\nsandbox: workspace-write\nmodel: gpt-5-codex\n") }
     }
 
+    @Test
+    fun `the Agent page's Level select offers the labelled levels of the Agent's CLI and saves the bare number`() = browse {
+        val file = home.resolve("agents").createDirectories().resolve("leveler.md")
+        file.writeText("---\nid: a-level01\nname: leveler\ncli: claude\ntools: Read\nlevel: 9\n---\nLevel.\n")
+        page.navigate(url("/agents/leveler"))
+
+        val level = page.locator("select[name=level]:visible")
+        assertThat(level).hasValue("9")
+        assertThat(level.locator("option")).hasCount(13)
+        assertThat(level.locator("option").first()).hasText("default · 5 · sonnet medium, or the pinned model's")
+        assertThat(level.locator("option[value='1']")).hasText("1 · haiku low")
+        assertThat(level.locator("option[value='12']")).hasText("12 · opus max")
+
+        page.selectOption("select[name=cli]", "codex")
+        assertThat(level.locator("option")).hasCount(6)
+        assertThat(level.locator("option").first()).hasText("default · 2 · gpt-5.2-codex low, or the pinned model's")
+        assertThat(level.locator("option[value='5']")).hasText("5 · gpt-5.2-codex xhigh")
+
+        page.selectOption("select[name=cli]", "claude")
+        level.selectOption("12")
+        page.click("button[form=agent]")
+        eventually { assertContains(file.readText(), "tools: Read\nlevel: 12\n") }
+
+        page.navigate(url("/agents/leveler"))
+        level.selectOption("")
+        page.click("button[form=agent]")
+        eventually { assertFalse("level:" in file.readText()) }
+    }
+
     private fun misalignedFields() = (page.evaluate("""() => {
         const box = e => e.getBoundingClientRect()
         const content = e => { const r = box(e), s = getComputedStyle(e)

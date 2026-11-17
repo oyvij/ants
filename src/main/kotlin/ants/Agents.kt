@@ -448,7 +448,7 @@ data class AgentForm(
     fun error() = nameError("An Agent", name) ?: when {
         cli !in CLIS -> "Ants runs only ${CLIS.joinToString(" or ")}, not $cli."
         subagent && cli != "claude" -> "Only a claude Agent can be offered as a Subagent."
-        level.isNotEmpty() && level.toIntOrNull() !in Level.CLAUDE.range -> "A level is ${Level.CLAUDE.range.first} to ${Level.CLAUDE.range.last}, not $level."
+        level.isNotEmpty() && level.toIntOrNull() !in Level.ladder(cli).range -> "A $cli level is ${Level.ladder(cli).range.first} to ${Level.ladder(cli).range.last}, not $level."
         else -> Agent.sandboxError(cli, sandbox)
     }
 

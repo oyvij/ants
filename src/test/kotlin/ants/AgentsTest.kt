@@ -112,7 +112,10 @@ class AgentsTest : AntsTest() {
         assertEquals("---\nname: leveled\ncli: claude\ntools: Read\nmodel: claude-opus-5-5\nlevel: 4\n---\nThink hard.\n", withoutId(agents.resolve("leveled.md")))
         post("/agents/leveled", mapOf("name" to "leveled", "cli" to "claude", "tool.Read" to "on", "level" to "1", "instructions" to "Think hard."))
         assertEquals("---\nname: leveled\ncli: claude\ntools: Read\nlevel: 1\n---\nThink hard.\n", withoutId(agents.resolve("leveled.md")))
-        assertContains(post("/agents/leveled", mapOf("name" to "leveled", "cli" to "claude", "tool.Read" to "on", "level" to "13", "instructions" to "Think hard.")).body, "A level is 1 to 12, not 13.")
+        assertContains(post("/agents/leveled", mapOf("name" to "leveled", "cli" to "claude", "tool.Read" to "on", "level" to "13", "instructions" to "Think hard.")).body, "A claude level is 1 to 12, not 13.")
+        assertContains(post("/agents/leveled", mapOf("name" to "leveled", "cli" to "codex", "sandbox" to "read-only", "level" to "9", "instructions" to "Think hard.")).body, "A codex level is 1 to 5, not 9.")
+        post("/agents/leveled", mapOf("name" to "leveled", "cli" to "claude", "tool.Read" to "on", "level" to "", "instructions" to "Think hard."))
+        assertEquals("---\nname: leveled\ncli: claude\ntools: Read\n---\nThink hard.\n", withoutId(agents.resolve("leveled.md")))
 
         val imported = import("deep.md", "---\nname: deep\nlevel: 3\nmodel: claude-sonnet-5-5\n---\nGo deep.\n")
         assertContains(imported, """<option value="3" selected>""")
@@ -121,13 +124,13 @@ class AgentsTest : AntsTest() {
     }
 
     @Test
-    fun `the form picks a level from 1 to 12 on claude, and can still pin a model ID beside it`() {
+    fun `the form picks a labelled level from 1 to 12 on claude and 1 to 5 on codex, and can still pin a model ID beside it`() {
         val blank = get(browser.newDraft("/agents"))
         assertContains(blank, """<select id="level" name="level">""")
         assertContains(blank, """<select id="codex-level" name="level">""")
-        assertContains(blank, """<option value="" selected>default · level 5, or the pinned model's</option>""")
-        assertContains(blank, """<option value="" selected>default · level 2, or the pinned model's</option>""")
-        for (label in listOf("1 · haiku low", "2 · haiku medium", "5 · sonnet medium", "9 · opus medium", "11 · opus xhigh", "12 · opus max")) assertContains(blank, ">$label</option>")
+        assertContains(blank, """<option value="" selected>default · 5 · sonnet medium, or the pinned model's</option>""")
+        assertContains(blank, """<option value="" selected>default · 2 · gpt-5.2-codex low, or the pinned model's</option>""")
+        for (label in listOf("1 · haiku low", "2 · haiku medium", "5 · sonnet medium", "9 · opus medium", "11 · opus xhigh", "12 · opus max", "1 · gpt-5.1-codex-mini low", "5 · gpt-5.2-codex xhigh")) assertContains(blank, ">$label</option>")
         assertContains(blank, """<option value="" selected>none · runs on its level</option>""")
     }
 
@@ -438,7 +441,7 @@ class AgentsTest : AntsTest() {
         assertContains(coder, """value="read-only" selected""")
         assertContains(coder, """<fieldset data-cli="claude" disabled>""") // Claude's tools and models, off for a codex Agent
         assertContains(coder, """<fieldset data-cli="codex">""")
-        assertContains(coder, """<option value="1">1</option>""")
+        assertContains(coder, """<option value="1">1 · gpt-5.1-codex-mini low</option>""")
 
         // codex's model is free text.
         post("/agents/coder", mapOf("name" to "coder", "cli" to "codex", "sandbox" to "read-only", "model" to "gpt-5-codex", "instructions" to "Code."))
