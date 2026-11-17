@@ -241,7 +241,7 @@ class AgentLauncher(
             if (ticketed(task, run, workspace)) return
             migration.unmigrated(task)?.let { throw Failed(it) }
             val agent = Links(task.extensionProperties::get).agent(catalogue)
-            val taskLevel = taskLevel(task, agent)
+            val taskLevel = migration.taskLevel(task, agent.cli)
             val onLevel = reachedLevel(task, agent) ?: agent.firstLevel(taskLevel)
             nextLevel = agent.ladder.above(onLevel)
             val launchLevel = agent.launchLevel(taskLevel, onLevel)
@@ -413,7 +413,7 @@ class AgentLauncher(
         val inputs = last.resolveSibling(INPUTS).takeIf { it.exists() }?.let { json.readValue(it.readText(), Map::class.java) }.orEmpty()
             .mapKeys { it.key.toString() }
         val cwd = landing.folder(workspace, key, fresh = true)
-        val transcript = Transcript.Writer(Transcript.file(workspace, key)).apply { ants("launch", chip = chip(held, agent, agent.launchLevel(taskLevel(held, agent)))) }
+        val transcript = Transcript.Writer(Transcript.file(workspace, key)).apply { ants("launch", chip = chip(held, agent, agent.launchLevel(migration.taskLevel(held, agent.cli)))) }
         session?.let(last::writeText)
         val started = { id: String -> session = id; last.writeText(id) }
         try {
@@ -463,10 +463,6 @@ class AgentLauncher(
         val names = repository.getBpmnModelInstance(task.processDefinitionId).getModelElementById<BaseElement>(task.activityId)
             ?.inputs().orEmpty().map { it.operatonName }
         return task.variables.filterKeys { it in names }.toSortedMap()
-    }
-
-    private fun taskLevel(task: LockedExternalTask, agent: Agent): Int? = Level.of(task.extensionProperties[LEVEL])?.let {
-        if (migration.deployedBeforeLevelsRemap(task.processDefinitionId)) migration.oldLevelOnNewLadder(it, agent.cli) else it
     }
 
     private fun reachedLevel(task: LockedExternalTask, agent: Agent): Int? =
@@ -525,7 +521,7 @@ class AgentLauncher(
     private fun session(
         task: LockedExternalTask, instance: String, agent: Agent, skill: Skill?, used: List<Skill>, run: String, workspace: Path, cwd: Path, transcript: Transcript.Writer,
         session: String?, started: (String) -> Unit, resume: Boolean, instruction: String?, handedOff: Boolean = !resume, inputs: Map<String, Any?> = inputs(task),
-        level: Level = agent.launchLevel(taskLevel(task, agent)),
+        level: Level = agent.launchLevel(migration.taskLevel(task, agent.cli)),
     ): Map<*, *> {
         // Kept for a Send back that finds no session to resume ([fix]).
         if (handedOff) Transcript.file(workspace, instance).resolveSibling(INPUTS).writeText(json.writeValueAsString(inputs))

@@ -229,7 +229,11 @@ class Migration(
 
     fun levelsRemappedAt(): Instant? = home.resolve(LEVELS_MARKER).takeIf { it.exists() }?.let { Instant.parse(it.readText().trim()) }
 
-    fun deployedBeforeLevelsRemap(processDefinitionId: String): Boolean {
+    fun taskLevel(task: LockedExternalTask, cli: String): Int? = Level.of(task.extensionProperties[LEVEL])?.let {
+        if (deployedBeforeLevelsRemap(task.processDefinitionId)) oldLevelOnNewLadder(it, cli) else it
+    }
+
+    private fun deployedBeforeLevelsRemap(processDefinitionId: String): Boolean {
         val remappedAt = levelsRemappedAt() ?: return false
         val deployment = repository.getProcessDefinition(processDefinitionId).deploymentId
         return repository.createDeploymentQuery().deploymentId(deployment).singleResult()!!.deploymentTime.toInstant() < remappedAt

@@ -138,12 +138,6 @@ abstract class AntsTest {
             .flatMap { listOf(it.resolve("CLAUDE.md"), it.resolve("CLAUDE.local.md"), it.resolve(".claude/CLAUDE.md")) }.map(Path::toString).toList(),
     ))
 
-    /**
-     * What a Run of an Agent Task needs, in one place: the Agent `writer` listing the [skills] (with [agent] lines in its
-     * frontmatter), each Skill with the result schema the Tasks listing it promise ([promising]), none when null (and [metadata] lines in its frontmatter), and
-     * [settings] with [claude] and [extra]. gh is the fake on the tests' PATH, logged in; a [FakeClaude] logs claude in.
-     * A Skill named like a shipped one fails at once: the shipped Skill wins its name, so the test's would never launch.
-     */
     fun <T> deployedBeforeLevelsRemap(deploy: () -> T): T {
         ClockUtil.setCurrentTime(Date.from(Instant.parse("2026-01-01T00:00:00Z")))
         try {
@@ -153,6 +147,12 @@ abstract class AntsTest {
         }
     }
 
+    /**
+     * What a Run of an Agent Task needs, in one place: the Agent `writer` listing the [skills] (with [agent] lines in its
+     * frontmatter), each Skill with the result schema the Tasks listing it promise ([promising]), none when null (and [metadata] lines in its frontmatter), and
+     * [settings] with [claude] and [extra]. gh is the fake on the tests' PATH, logged in; a [FakeClaude] logs claude in.
+     * A Skill named like a shipped one fails at once: the shipped Skill wins its name, so the test's would never launch.
+     */
     fun agentTask(
         claude: FakeClaude?,
         skills: Map<String, String?> = mapOf("draft" to null),
