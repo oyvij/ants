@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.yaml.snakeyaml.Yaml
 import tools.jackson.databind.json.JsonMapper
 import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.isRegularFile
@@ -393,6 +394,118 @@ class MigrationTest : AntsTest() {
         val after = file.readText()
         migration.migrate()
         assertEquals(after, file.readText())
+    }
+
+    /** agent-task.bpmn under [key], its Task linked by id to the Agent [agent] (`a-writer1` or `a-coder01`) and the Skill draft, at the level [level]. */
+    private fun onLevel(key: String, agent: String, level: Int) = onAgent(key, agent, if (agent == "a-writer1") "writer" else "coder",
+        property("ants.skills", "k-draft1") + property("ants.name.k-draft1", "draft") + property("ants.level", "$level"))
+
+    private fun levelOf(bpmn: String) = Regex("""name="ants.level" value="(\d+)"""").find(bpmn)?.groupValues?.get(1)?.toInt()
+
+    private fun claudeAndCodexAgents() {
+        settings(claude, "agent-tasks: 0\n")
+        home.resolve("agents/writer.md").writeText("---\nid: a-writer1\nname: writer\nskills: draft\n---\nWrite plainly.\n")
+        home.resolve("agents/coder.md").writeText("---\nid: a-coder01\nname: coder\ncli: codex\nskills: draft\n---\nCode plainly.\n")
+        home.resolve("skills/draft").createDirectories().resolve("SKILL.md").writeText("---\nname: draft\ndescription: Drafts.\n---\nDraft it.\n")
+        home.resolve("skills/draft/ants.yaml").writeText("id: k-draft1\n")
+    }
+
+    private fun levelsNotYetRemapped() = home.resolve("migrated/levels").toFile().delete()
+
+    @Test
+    fun `the claude levels of the user's Templates are remapped once to the 12-level ladder, codex ones left alone, the old files kept`() {
+        claudeAndCodexAgents()
+        levelsNotYetRemapped()
+        val claudeTemplates = (1..5).associateWith { level -> home.resolve("templates/claude-$level.bpmn").apply { writeText(onLevel("claude_$level", "a-writer1", level)) } }
+        val codexTemplates = (1..5).associateWith { level -> home.resolve("templates/codex-$level.bpmn").apply { writeText(onLevel("codex_$level", "a-coder01", level)) } }
+        val before = files()
+
+        migration.migrate()
+
+        assertEquals(mapOf(1 to 2, 2 to 5, 3 to 9, 4 to 10, 5 to 12), claudeTemplates.mapValues { levelOf(it.value.readText()) })
+        for (template in claudeTemplates.values) assertEquals(before.getValue("templates/${template.fileName}"), home.resolve("templates/${template.fileName}.old").readText())
+        for (template in codexTemplates.values) {
+            assertEquals(before.getValue("templates/${template.fileName}"), template.readText())
+            assertFalse(home.resolve("templates/${template.fileName}.old").exists())
+        }
+
+        val after = files()
+        migration.migrate()
+        assertEquals(after, files())
+    }
+
+    @Test
+    fun `the claude levels of the user's Processes are remapped once as a new version, which the marker tells from the old one`() {
+        claudeAndCodexAgents()
+        levelsNotYetRemapped()
+        for (level in 1..5) deployedByOlderAnts("claude-$level", onLevel("claude-$level", "a-writer1", level))
+        deployedByOlderAnts("codex-3", onLevel("codex-3", "a-coder01", 3))
+        fun versions(key: String) = repository.createProcessDefinitionQuery().processDefinitionKey(key).orderByProcessDefinitionVersion().asc().list()
+        fun deployedAt(version: org.operaton.bpm.engine.repository.ProcessDefinition) =
+            repository.createDeploymentQuery().deploymentId(version.deploymentId).singleResult()!!.deploymentTime.toInstant()
+        fun level(version: org.operaton.bpm.engine.repository.ProcessDefinition) = levelOf(repository.getProcessModel(version.id)!!.readAllBytes().decodeToString())
+
+        migration.migrate()
+
+        assertEquals(mapOf(1 to listOf(1, 2), 2 to listOf(2, 5), 3 to listOf(3, 9), 4 to listOf(4, 10), 5 to listOf(5, 12)), (1..5).associateWith { versions("claude-$it").map(::level) })
+        assertEquals(listOf(3), versions("codex-3").map(::level))
+        val remappedAt = migration.levelsRemappedAt()!!
+        for (key in (1..5).map { "claude-$it" }) {
+            val (old, new) = versions(key)
+            assertTrue(deployedAt(old) < remappedAt, "$key's old version was deployed at ${deployedAt(old)}, not before $remappedAt")
+            assertFalse(deployedAt(new) < remappedAt, "$key's new version was deployed at ${deployedAt(new)}, before $remappedAt")
+        }
+
+        val count = repository.createProcessDefinitionQuery().count()
+        migration.migrate()
+        assertEquals(count, repository.createProcessDefinitionQuery().count())
+        assertEquals(remappedAt, migration.levelsRemappedAt())
+    }
+
+    @Test
+    fun `the levels of the user's claude Agents, Agent Drafts and Process Drafts are remapped once, codex ones left alone, the old files kept`() {
+        claudeAndCodexAgents()
+        levelsNotYetRemapped()
+        val claudeAgents = (1..5).associateWith { level -> home.resolve("agents/claude-$level.md").apply { writeText("---\nid: a-claude$level\nname: claude-$level\nlevel: $level\n---\nThink.\n") } }
+        val codexAgent = home.resolve("agents/codex-4.md").apply { writeText("---\nid: a-codex04\nname: codex-4\ncli: codex\nlevel: 4\n---\nCode.\n") }
+        val drafts = Drafts(home)
+        drafts.save(DraftKind.AGENT, DraftPage("drafted-claude", "drafted-claude", "drafted-claude", "---\nname: drafted-claude\nlevel: 3\n---\nThink.\n"), DraftFrom.NEW)
+        drafts.save(DraftKind.AGENT, DraftPage("drafted-codex", "drafted-codex", "drafted-codex", "---\nname: drafted-codex\ncli: codex\nlevel: 3\n---\nCode.\n"), DraftFrom.NEW)
+        drafts.save(DraftKind.PROCESS, DraftPage("drafted-claude-process", "Drafted claude", onLevel("drafted-claude-process", "a-writer1", 4)), DraftFrom.NEW)
+        drafts.save(DraftKind.PROCESS, DraftPage("drafted-codex-process", "Drafted codex", onLevel("drafted-codex-process", "a-coder01", 4)), DraftFrom.NEW)
+        fun draftFile(kind: DraftKind, id: String) = drafts.file(kind, id)
+        val untouched = listOf(codexAgent, draftFile(DraftKind.AGENT, "drafted-codex"), draftFile(DraftKind.PROCESS, "drafted-codex-process")).associateWith { it.readText() }
+        val changed = (claudeAgents.values + listOf(draftFile(DraftKind.AGENT, "drafted-claude"), draftFile(DraftKind.PROCESS, "drafted-claude-process"))).associateWith { it.readText() }
+
+        migration.migrate()
+
+        assertEquals(mapOf(1 to 2, 2 to 5, 3 to 9, 4 to 10, 5 to 12), claudeAgents.mapValues { Agent(it.value).level })
+        assertEquals("---\nid: a-claude3\nname: claude-3\nlevel: 9\n---\nThink.\n", claudeAgents.getValue(3).readText())
+        assertEquals(9, Agent(Path.of("drafted-claude.md"), drafts.get(DraftKind.AGENT, "drafted-claude")!!.content).level)
+        assertEquals(10, levelOf(drafts.get(DraftKind.PROCESS, "drafted-claude-process")!!.content))
+        for ((file, text) in changed) assertEquals(text, file.resolveSibling("${file.fileName}.old").readText())
+        for ((file, text) in untouched) {
+            assertEquals(text, file.readText())
+            assertFalse(file.resolveSibling("${file.fileName}.old").exists())
+        }
+
+        val after = files() + changed.keys.associate { it.toString() to it.readText() }
+        migration.migrate()
+        assertEquals(after, files() + changed.keys.associate { it.toString() to it.readText() })
+    }
+
+    @Test
+    fun `a Task moved off an old shipped Agent ends on the level that Agent ran, not remapped again, and its own old level is remapped`() {
+        levelsNotYetRemapped()
+        val assignment = property("ants.assignment", "Do it.")
+        val pr = home.resolve("templates/old-pr-levels.bpmn").apply { writeText(onAgent("old_pr_levels", "a-pr", "pr", assignment)) }
+        val pinned = home.resolve("templates/old-pr-pinned.bpmn").apply { writeText(onAgent("old_pr_pinned", "a-pr", "pr", assignment + property("ants.level", "3"))) }
+
+        migration.migrate()
+
+        assertEquals(5, levelOf(pr.readText()))
+        assertEquals(9, levelOf(pinned.readText()))
+        assertContains(pinned.readText(), """name="ants.agent" value="a-engineer"""")
     }
 
     @Test

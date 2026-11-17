@@ -14,6 +14,8 @@ import org.springframework.stereotype.Component
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 import java.nio.file.Path
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.createParentDirectories
 import kotlin.io.path.exists
@@ -23,6 +25,9 @@ import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
+
+/** The file, under ANTS_HOME, whose being there says the user's claude levels are on the 12-level ladder, holding when they were put there. */
+private const val LEVELS_MARKER = "migrated/levels"
 
 /** The property an Agent Task named its one Skill by before ADR 0024; only the migration reads it. */
 private const val OLD_SKILL = "ants.skill"
@@ -118,6 +123,40 @@ private fun Catalogue.onNewAgents(document: Document): Boolean {
     return moved
 }
 
+/** Each level of claude's old 5-level ladder, and the level of the 12-level one that runs its model and effort. */
+private val NEW_CLAUDE_LEVELS = mapOf(1 to 2, 2 to 5, 3 to 9, 4 to 10, 5 to 12)
+
+/** [level], a claude level on the old 5-level ladder, on the 12-level one; one outside the old ladder as it is. */
+internal fun newClaudeLevel(level: Int): Int = NEW_CLAUDE_LEVELS[level] ?: level
+
+/** The CLI of the Agent an Agent Task's [properties] name; claude for an old shipped Agent, and null when it names none to be found. */
+private fun Catalogue.cliOf(properties: Map<String, String>): String? {
+    val value = properties[AGENT]?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    return runCatching { linkedAgent(value, properties[nameBeside(value)]).cli }.getOrNull() ?: "claude".takeIf { value.removePrefix("a-") in OLD_AGENTS }
+}
+
+/** Puts each claude Agent Task's level in [document] on the 12-level ladder ([newClaudeLevel]); whether any changed. */
+internal fun Catalogue.onNewLadder(document: Document): Boolean {
+    var remapped = false
+    for (task in agentTaskElements(document)) {
+        val elements = propertyElements(task)
+        val level = elements[LEVEL] ?: continue
+        val old = level.getAttribute("value").trim().toIntOrNull() ?: continue
+        if (old !in NEW_CLAUDE_LEVELS || cliOf(elements.mapValues { it.value.getAttribute("value") }) != "claude") continue
+        level.setAttribute("value", newClaudeLevel(old).toString())
+        remapped = true
+    }
+    return remapped
+}
+
+/** [text], a claude Agent's file, with its `level:` on the 12-level ladder ([newClaudeLevel]); null when that changes nothing. */
+internal fun agentOnNewLadder(text: String): String? {
+    val agent = runCatching { Agent(Path.of("agent.md"), text) }.getOrNull() ?: return null
+    val old = agent.level?.takeIf { agent.cli == "claude" && it in NEW_CLAUDE_LEVELS } ?: return null
+    val (meta, body) = frontmatter(text)
+    return "---\n" + yaml.dump(LinkedHashMap(meta).apply { put("level", newClaudeLevel(old)) }) + "---\n" + body
+}
+
 /**
  * Brings the user's own files to ADR 0024's shape once, as Ants starts, before anything deploys or launches: each Agent
  * Task of the latest user Processes and of the user's Templates that names one Skill (`ants.skill=X`) lists it in
@@ -139,6 +178,10 @@ class Migration(
     @EventListener(ApplicationReadyEvent::class)
     @Order(Ordered.HIGHEST_PRECEDENCE) // before the shipped Processes deploy and Agent Tasks launch
     fun migrate() {
+        val levels = home.resolve(LEVELS_MARKER)
+        val remapLevels = !levels.exists()
+        val remappedAt = Instant.now().truncatedTo(ChronoUnit.MILLIS)
+        fun onNewLadder(document: Document) = remapLevels && catalogue.onNewLadder(document)
         val shipped = shippedJobs()
         val templates = home.resolve("templates").takeIf { it.exists() }?.listDirectoryEntries("*.bpmn").orEmpty().mapNotNull { file ->
             runCatching { parse(file.readBytes()) }.onFailure { log.warn("The Template $file can't be read to migrate it: ${it.message}") }.getOrNull()?.let { file to it }
@@ -152,11 +195,13 @@ class Migration(
         val changedTemplates = templates.filter { (_, document) ->
             val (named, own) = migrate(document, shipped)
             needs = needs.and(own)
-            catalogue.onNewAgents(document) || named.isNotEmpty()
+            val remapped = onNewLadder(document)
+            catalogue.onNewAgents(document) || remapped || named.isNotEmpty()
         }
         val changedProcesses = saved.mapNotNull { (process, document) ->
             val (named, own) = migrate(document, shipped)
-            if (catalogue.onNewAgents(document) || named.isNotEmpty()) Changed(process, document, named, own) else null
+            val remapped = onNewLadder(document)
+            if (catalogue.onNewAgents(document) || remapped || named.isNotEmpty()) Changed(process, document, named, own) else null
         }
         agents.list(needs)
         for ((file, document) in changedTemplates) {
@@ -179,8 +224,33 @@ class Migration(
         skills(failed)
         linkSkillsById(keptOld + giveIds(keptOld))
         links(changedTemplates.map { it.first }.toSet())
-        processDrafts()
+        processDrafts(::onNewLadder)
         giveBareBashProtectedCommand()
+        if (remapLevels) {
+            agentsOnNewLadder()
+            levels.createParentDirectories().writeText("$remappedAt\n")
+        }
+    }
+
+    /**
+     * When the user's claude levels were put on the 12-level ladder, as Ants started: a Process version deployed and a
+     * Run started before it hold levels of the old 5-level one ([newClaudeLevel]). Null before that start.
+     */
+    fun levelsRemappedAt(): Instant? = home.resolve(LEVELS_MARKER).takeIf { it.exists() }?.let { Instant.parse(it.readText().trim()) }
+
+    private fun agentsOnNewLadder() {
+        for (agent in catalogue.agents(withHidden = true).filter { it.file.parent == catalogue.yourAgents }) {
+            val text = agent.file.readText()
+            val remapped = agentOnNewLadder(text) ?: continue
+            agent.file.resolveSibling("${agent.file.fileName}.old").writeText(text)
+            agent.file.writeAtomically(remapped)
+        }
+        for (draft in drafts.all(DraftKind.AGENT)) {
+            val remapped = agentOnNewLadder(draft.content) ?: continue
+            val file = drafts.file(DraftKind.AGENT, draft.id)
+            file.resolveSibling("${file.fileName}.old").writeBytes(file.readBytes())
+            drafts.save(DraftKind.AGENT, DraftPage(draft.id, draft.key, draft.name, remapped), DraftFrom(draft.version))
+        }
     }
 
     /**
@@ -224,11 +294,15 @@ class Migration(
         return "---\n" + yaml.dump(LinkedHashMap(meta).apply { put("tools", (tools + ProtectedCommands.AGENT_TOOL).joinToString(", ")) }) + "---\n" + body
     }
 
-    /** Moves each Process Draft's Agent Tasks off the old shipped Agents they name ([move]), keeping the old Draft beside it. */
-    private fun processDrafts() {
+    /**
+     * Moves each Process Draft's Agent Tasks off the old shipped Agents they name ([move]), their levels first put on
+     * the 12-level ladder as [onNewLadder] does, keeping the old Draft beside it.
+     */
+    private fun processDrafts(onNewLadder: (Document) -> Boolean) {
         for (draft in drafts.all(DraftKind.PROCESS)) {
             val document = runCatching { parse(draft.content.toByteArray()) }.getOrNull() ?: continue
-            if (!catalogue.onNewAgents(document)) continue
+            val remapped = onNewLadder(document)
+            if (!catalogue.onNewAgents(document) && !remapped) continue
             val file = drafts.file(DraftKind.PROCESS, draft.id)
             file.resolveSibling("${file.fileName}.old").writeBytes(file.readBytes())
             drafts.save(DraftKind.PROCESS, DraftPage(draft.id, draft.key, draft.name, serialize(document)), DraftFrom(draft.version))
