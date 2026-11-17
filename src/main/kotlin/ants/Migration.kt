@@ -170,7 +170,9 @@ internal fun agentOnNewLadder(text: String): String? {
  * Task's Assignment, Skills, schema and toggles. The user's Agents list what the Tasks of the migrated Templates and of
  * the Processes that deploy now do, and the user's Skills drop their Ants metadata and `result.schema.json`. A Process
  * the Checks refuse stays as it was, and so do its Agents' lists and its Skills; its Runs fail saying why ([unmigrated]).
- * A Task naming an old shipped Agent runs on its new one ([move], ADR 0027). Each changed file keeps its old version
+ * A Task naming an old shipped Agent runs on its new one ([move], ADR 0027). Once, the claude levels of these Tasks, of
+ * the Process Drafts' and of the user's Agents and Agent Drafts go on the 12-level ladder ([newClaudeLevel]), before a
+ * move pins an old shipped Agent's level, which is already on it ([levelsRemappedAt]). Each changed file keeps its old version
  * beside it as `<file>.old`; a Process keeps its older version. What is already in the new shape is left as it is.
  */
 @Component
