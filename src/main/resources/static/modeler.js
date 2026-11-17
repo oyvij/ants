@@ -756,7 +756,7 @@ async function agentPanel(element, box) {
     })
     const ladder = level.ladders[agent?.cli] || level.ladders.claude
     const levelSelect = el("select", {onchange: () => write({[level.property]: levelSelect.value || undefined})},
-        el("option", {value: "", textContent: agent ? `${level.none} (${agent.level})` : level.none, selected: !props[level.property]}),
+        el("option", {value: "", textContent: agent ? `${level.none} (${agent.levelOption})` : level.none, selected: !props[level.property]}),
         ...ladder.levels.map(({value, label}) => el("option", {value, textContent: label, selected: value === props[level.property]})))
     box.replaceChildren(
         field("Agent", "Who does it.", agentSelect, draftMark(agent), editAgent, newAgent),

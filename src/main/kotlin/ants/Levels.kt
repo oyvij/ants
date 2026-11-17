@@ -6,6 +6,8 @@ data class Level(val model: String, val effort: String?) {
 
     val label: String get() = listOfNotNull(model, effort).joinToString(" ")
 
+    fun option(level: Int): String = "$level · $label"
+
     companion object {
         private const val CODEX_MINI = "gpt-5.1-codex-mini"
         private const val CODEX_MAIN = "gpt-5.2-codex"
@@ -42,7 +44,7 @@ data class Level(val model: String, val effort: String?) {
 
         val LADDERS: Map<String, Ladder> = mapOf("claude" to CLAUDE, "codex" to CODEX)
 
-        fun ladder(cli: String): Ladder = if (cli == "codex") CODEX else CLAUDE
+        fun ladder(cli: String): Ladder = LADDERS[cli] ?: CLAUDE
 
         fun of(text: String?): Int? = text?.toIntOrNull()?.takeIf { it >= 1 }
 
@@ -57,7 +59,7 @@ class Ladder(val levels: List<Level>, val start: Int, val families: Map<String, 
 
     val labels: Map<Int, String> get() = range.associateWith { at(it).label }
 
-    fun option(level: Int): String = "$level · ${at(level).label}"
+    fun option(level: Int): String = at(level).option(level)
 
     fun clamp(level: Int): Int = level.coerceIn(range)
 
