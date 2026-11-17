@@ -4,6 +4,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.operaton.bpm.engine.HistoryService
 import org.operaton.bpm.engine.RepositoryService
 import org.operaton.bpm.engine.RuntimeService
+import org.operaton.bpm.engine.impl.util.ClockUtil
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.test.context.SpringBootTest
@@ -28,6 +29,7 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
+import java.util.Date
 import java.util.concurrent.BlockingQueue
 import java.util.concurrent.LinkedBlockingQueue
 import kotlin.io.path.createDirectories
@@ -142,6 +144,15 @@ abstract class AntsTest {
      * [settings] with [claude] and [extra]. gh is the fake on the tests' PATH, logged in; a [FakeClaude] logs claude in.
      * A Skill named like a shipped one fails at once: the shipped Skill wins its name, so the test's would never launch.
      */
+    fun <T> deployedBeforeLevelsRemap(deploy: () -> T): T {
+        ClockUtil.setCurrentTime(Date.from(Instant.parse("2026-01-01T00:00:00Z")))
+        try {
+            return deploy()
+        } finally {
+            ClockUtil.reset()
+        }
+    }
+
     fun agentTask(
         claude: FakeClaude?,
         skills: Map<String, String?> = mapOf("draft" to null),

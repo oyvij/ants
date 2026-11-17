@@ -229,6 +229,14 @@ class Migration(
 
     fun levelsRemappedAt(): Instant? = home.resolve(LEVELS_MARKER).takeIf { it.exists() }?.let { Instant.parse(it.readText().trim()) }
 
+    fun deployedBeforeLevelsRemap(processDefinitionId: String): Boolean {
+        val remappedAt = levelsRemappedAt() ?: return false
+        val deployment = repository.getProcessDefinition(processDefinitionId).deploymentId
+        return repository.createDeploymentQuery().deploymentId(deployment).singleResult()!!.deploymentTime.toInstant() < remappedAt
+    }
+
+    fun oldLevelOnNewLadder(level: Int, cli: String): Int = if (cli == "claude") newClaudeLevel(level) else level
+
     /**
      * [bpmn], a Process or Template from a Setup of an older Ants, in today's shape, as [migrate] brings the user's own
      * there: each Agent Task naming its Skill the old way lists it, and one naming an old shipped Agent runs on its new

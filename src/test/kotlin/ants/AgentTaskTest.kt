@@ -2,6 +2,7 @@ package ants
 
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.operaton.bpm.engine.RuntimeService
 import org.springframework.beans.factory.annotation.Autowired
 import tools.jackson.databind.json.JsonMapper
 import java.nio.file.Files
@@ -33,6 +34,9 @@ class AgentTaskTest : AntsTest() {
     @Autowired
     lateinit var catalogue: Catalogue
 
+    @Autowired
+    lateinit var runtime: RuntimeService
+
     private val env = listOf("PATH", "HOME", "ANTHROPIC_API_KEY", "CLAUDE_CODE_RETRY_WATCHDOG")
 
     private fun settings(agentTasks: Int = 3, extra: String = "") = settings(claude, "agent-tasks: $agentTasks\n$extra", env)
@@ -63,11 +67,12 @@ class AgentTaskTest : AntsTest() {
     }
 
     /** Deploys [file] as the Process [key], its first Agent Task given [properties] too, and starts a Run of it. */
-    private fun startWith(key: String, properties: String, file: String = "agent-task") : String {
+    private fun startWith(key: String, properties: String, file: String = "agent-task", beforeLevelsRemap: Boolean = false) : String {
         val bpmn = javaClass.getResource("/$file.bpmn")!!.readText().replace("\"$file\"", "\"$key\"")
             .replaceFirst("""<operaton:property name="ants.skills" value="draft" />""", """<operaton:property name="ants.skills" value="draft" />$properties""")
         browser.get("/processes")
-        assertFalse("role=\"alert\"" in browser.upload("/processes", "file", "$key.bpmn", bpmn.toByteArray()).body)
+        val upload = { browser.upload("/processes", "file", "$key.bpmn", bpmn.toByteArray()) }
+        assertFalse("role=\"alert\"" in (if (beforeLevelsRemap) deployedBeforeLevelsRemap(upload) else upload()).body)
         browser.get("/processes/$key")
         return browser.post("/processes/$key/runs", mapOf("prompt" to "Say hello")).path.removePrefix("/runs/")
     }
@@ -385,6 +390,39 @@ class AgentTaskTest : AntsTest() {
         browser.post(entry(run), mapOf("action" to "fresh", "instruction" to ""))
         eventually { assertEquals(4, claude.launches("draft").size) }
         assertEquals(listOf("haiku" to "low", "sonnet" to "medium", "sonnet" to "medium", "sonnet" to "medium"), claude.launches("draft").map { it.level() })
+    }
+
+    @Test
+    fun `a Task on a Process version deployed before the levels remap launches on its old level's model and effort, and its chip shows them`() {
+        agentTask()
+        claude.session("draft", done)
+        val run = startWith("old-ladder-level", property("ants.level", "3"), beforeLevelsRemap = true)
+        eventually { assertContains(page(run), """id="state">Completed<""") }
+        assertEquals("opus" to "medium", claude.launches("draft").single().level())
+        assertContains(page(run), """title="opus · medium effort · 0 of 0 retries"""")
+    }
+
+    @Test
+    fun `a Task on a Process version deployed after the levels remap launches on its level as it is`() {
+        agentTask()
+        claude.session("draft", done)
+        val run = startWith("new-ladder-level", property("ants.level", "3"))
+        eventually { assertContains(page(run), """id="state">Completed<""") }
+        assertEquals("haiku" to "high", claude.launches("draft").single().level())
+    }
+
+    @Test
+    fun `a Run whose retry reached old level 2 before the upgrade relaunches on sonnet medium`() {
+        agentTask(agent = "level: 1\n")
+        claude.session("draft", 1, failed)
+        claude.session("draft", done)
+        val run = start()
+        val notification = entry(run)
+        val execution = runtime.createExecutionQuery().processInstanceId(run).activityId("draft").singleResult()!!
+        runtime.setVariableLocal(execution.id, "ants.reached-level", 2)
+        browser.post(notification, mapOf("action" to "continue", "instruction" to "Try again."))
+        eventually { assertContains(page(run), """id="state">Completed<""") }
+        assertEquals(listOf("haiku" to "low", "sonnet" to "medium"), claude.launches("draft").map { it.level() })
     }
 
     @Test

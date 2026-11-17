@@ -241,8 +241,8 @@ class AgentLauncher(
             if (ticketed(task, run, workspace)) return
             migration.unmigrated(task)?.let { throw Failed(it) }
             val agent = Links(task.extensionProperties::get).agent(catalogue)
-            val taskLevel = Level.of(task.extensionProperties[LEVEL])
-            val onLevel = task.variables[REACHED_LEVEL] as? Int ?: agent.firstLevel(taskLevel)
+            val taskLevel = taskLevel(task, agent)
+            val onLevel = reachedLevel(task, agent) ?: agent.firstLevel(taskLevel)
             nextLevel = agent.ladder.above(onLevel)
             val launchLevel = agent.launchLevel(taskLevel, onLevel)
             if (hold(task, agent.cli)) return // keeping its choice for the launch after the reset
@@ -413,7 +413,7 @@ class AgentLauncher(
         val inputs = last.resolveSibling(INPUTS).takeIf { it.exists() }?.let { json.readValue(it.readText(), Map::class.java) }.orEmpty()
             .mapKeys { it.key.toString() }
         val cwd = landing.folder(workspace, key, fresh = true)
-        val transcript = Transcript.Writer(Transcript.file(workspace, key)).apply { ants("launch", chip = chip(held, agent, agent.launchLevel(Level.of(held.extensionProperties[LEVEL])))) }
+        val transcript = Transcript.Writer(Transcript.file(workspace, key)).apply { ants("launch", chip = chip(held, agent, agent.launchLevel(taskLevel(held, agent)))) }
         session?.let(last::writeText)
         val started = { id: String -> session = id; last.writeText(id) }
         try {
@@ -464,6 +464,13 @@ class AgentLauncher(
             ?.inputs().orEmpty().map { it.operatonName }
         return task.variables.filterKeys { it in names }.toSortedMap()
     }
+
+    private fun taskLevel(task: LockedExternalTask, agent: Agent): Int? = Level.of(task.extensionProperties[LEVEL])?.let {
+        if (migration.deployedBeforeLevelsRemap(task.processDefinitionId)) migration.oldLevelOnNewLadder(it, agent.cli) else it
+    }
+
+    private fun reachedLevel(task: LockedExternalTask, agent: Agent): Int? =
+        task.variables[REACHED_LEVEL] as? Int ?: (task.variables[REACHED_OLD_LADDER_LEVEL] as? Int)?.let { migration.oldLevelOnNewLadder(it, agent.cli) }
 
     private fun chip(task: LockedExternalTask, agent: Agent, level: Level): ModelChip =
         ModelChip(agent.cli, level, retries(task), settings.retries())
@@ -518,7 +525,7 @@ class AgentLauncher(
     private fun session(
         task: LockedExternalTask, instance: String, agent: Agent, skill: Skill?, used: List<Skill>, run: String, workspace: Path, cwd: Path, transcript: Transcript.Writer,
         session: String?, started: (String) -> Unit, resume: Boolean, instruction: String?, handedOff: Boolean = !resume, inputs: Map<String, Any?> = inputs(task),
-        level: Level = agent.launchLevel(Level.of(task.extensionProperties[LEVEL])),
+        level: Level = agent.launchLevel(taskLevel(task, agent)),
     ): Map<*, *> {
         // Kept for a Send back that finds no session to resume ([fix]).
         if (handedOff) Transcript.file(workspace, instance).resolveSibling(INPUTS).writeText(json.writeValueAsString(inputs))
@@ -990,7 +997,8 @@ class AgentLauncher(
         const val PERMISSION = "ants.permission"
         const val GRANTED = "ants.granted"
 
-        private const val REACHED_LEVEL = "ants.reached-level"
+        private const val REACHED_LEVEL = "ants.reached-ladder-level"
+        private const val REACHED_OLD_LADDER_LEVEL = "ants.reached-level"
         private const val RETRIES = "ants.retries"
         private const val RETRY = "Carry on where you stopped, and answer again with your Result."
 

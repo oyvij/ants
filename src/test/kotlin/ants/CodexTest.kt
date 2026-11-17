@@ -48,12 +48,13 @@ class CodexTest : AntsTest() {
         """"text":"{\"outcome\":\"done\",\"summary\":\"$summary\",\"output\":{\"text\":\"Hello\"},\"needs\":null}"}}"""
     private val completed = """{"type":"turn.completed","usage":{"input_tokens":1200,"cached_input_tokens":200,"output_tokens":34}}"""
 
-    private fun start(key: String = "agent-task", agent: String = "writer", prompt: String = "Say hello", properties: String = ""): String {
+    private fun start(key: String = "agent-task", agent: String = "writer", prompt: String = "Say hello", properties: String = "", beforeLevelsRemap: Boolean = false): String {
         val bpmn = javaClass.getResource("/agent-task.bpmn")!!.readText().replace("\"agent-task\"", "\"$key\"")
             .replace("""name="ants.agent" value="writer"""", """name="ants.agent" value="$agent"""")
             .replace("""<operaton:property name="ants.skills" value="draft" />""", """<operaton:property name="ants.skills" value="draft" />$properties""")
         browser.get("/processes")
-        assertFalse("role=\"alert\"" in browser.upload("/processes", "file", "$key.bpmn", bpmn.toByteArray()).body)
+        val upload = { browser.upload("/processes", "file", "$key.bpmn", bpmn.toByteArray()) }
+        assertFalse("role=\"alert\"" in (if (beforeLevelsRemap) deployedBeforeLevelsRemap(upload) else upload()).body)
         browser.get("/processes/$key")
         return browser.post("/processes/$key/runs", mapOf("prompt" to prompt)).path.removePrefix("/runs/")
     }
@@ -113,10 +114,10 @@ class CodexTest : AntsTest() {
         assertContains(transcript, "1.2k tokens")
     }
 
-    private fun modelAndEffort(frontmatter: String, properties: String = ""): Pair<String?, String?> {
+    private fun modelAndEffort(frontmatter: String, properties: String = "", beforeLevelsRemap: Boolean = false): Pair<String?, String?> {
         codexTask(frontmatter)
         codex.session("draft", started, turn, answer(), completed)
-        val run = start(properties = properties)
+        val run = start(properties = properties, beforeLevelsRemap = beforeLevelsRemap)
         eventually { assertContains(page(run), """id="state">Completed<""") }
         val launch = codex.launches("draft").last()
         val effort: String? = launch.argv.zipWithNext().singleOrNull { it.first == "-c" && it.second.startsWith("model_reasoning_effort=") }?.second
@@ -139,6 +140,11 @@ class CodexTest : AntsTest() {
     fun `a codex Agent or Task on a level above codex's top launches at its top`() {
         assertEquals("gpt-5.2-codex" to "xhigh", modelAndEffort("level: 9\n"))
         assertEquals("gpt-5.2-codex" to "xhigh", modelAndEffort("level: 1\n", """<operaton:property name="ants.level" value="12" />"""))
+    }
+
+    @Test
+    fun `a codex Task on a Process version deployed before the levels remap launches on its level as it is`() {
+        assertEquals("gpt-5.2-codex" to "medium", modelAndEffort("level: 1\n", """<operaton:property name="ants.level" value="3" />""", beforeLevelsRemap = true))
     }
 
     @Test
