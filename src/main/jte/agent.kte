@@ -19,8 +19,8 @@
 !{val claude = form.cli == "claude"}
 !{val deprecated = models.deprecated(form.model)}
 !{val other = claude && form.model.isNotEmpty() && models.unlisted(form.model)}
-!{val claudeDefault = "default · ${ants.Level.CLAUDE.start} · ${ants.Level.CLAUDE.at(ants.Level.CLAUDE.start).label}, or the pinned model's"}
-!{val codexDefault = "default · ${ants.Level.CODEX.start} · ${ants.Level.CODEX.at(ants.Level.CODEX.start).label}, or the pinned model's"}
+!{val claudeDefault = "default · ${ants.Level.CLAUDE.option(ants.Level.CLAUDE.start)}, or the pinned model's"}
+!{val codexDefault = "default · ${ants.Level.CODEX.option(ants.Level.CODEX.start)}, or the pinned model's"}
 <!doctype html>
 <html lang="en">
 <head>
@@ -106,7 +106,7 @@
                     <select id="level" name="level">
                         <option value="" selected="${form.level.isEmpty()}">${claudeDefault}</option>
 @for(level in ants.Level.CLAUDE.range)
-                        <option value="${level}" selected="${form.level == level.toString()}">${level} · ${ants.Level.CLAUDE.at(level).label}</option>
+                        <option value="${level}" selected="${form.level == level.toString()}">${ants.Level.CLAUDE.option(level)}</option>
 @endfor
                     </select>
                     <label class="f" for="model">Pinned model</label><div class="help">Runs this model ID instead of the level's, escalating from its family's level. An alias always runs the newest of its family; a fixed version stays put until it retires.</div>
@@ -142,7 +142,7 @@
                     <select id="codex-level" name="level">
                         <option value="" selected="${form.level.isEmpty()}">${codexDefault}</option>
 @for(level in ants.Level.CODEX.range)
-                        <option value="${level}" selected="${form.level == level.toString()}">${level} · ${ants.Level.CODEX.at(level).label}</option>
+                        <option value="${level}" selected="${form.level == level.toString()}">${ants.Level.CODEX.option(level)}</option>
 @endfor
                     </select>
                     <label class="f" for="codex-model">Pinned model</label>
