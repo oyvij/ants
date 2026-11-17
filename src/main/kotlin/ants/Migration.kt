@@ -129,20 +129,24 @@ private val NEW_CLAUDE_LEVELS = mapOf(1 to 2, 2 to 5, 3 to 9, 4 to 10, 5 to 12)
 /** [level], a claude level on the old 5-level ladder, on the 12-level one; one outside the old ladder as it is. */
 internal fun newClaudeLevel(level: Int): Int = NEW_CLAUDE_LEVELS[level] ?: level
 
-/** The CLI of the Agent an Agent Task's [properties] name; claude for an old shipped Agent, and null when it names none to be found. */
-private fun Catalogue.cliOf(properties: Map<String, String>): String? {
+/**
+ * The CLI of the Agent an Agent Task's [properties] name, among [also] first, by id or name, then this catalogue's; claude for
+ * an old shipped Agent, and null when it names none to be found.
+ */
+private fun Catalogue.cliOf(properties: Map<String, String>, also: List<Agent>): String? {
     val value = properties[AGENT]?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    also.firstOrNull { it.id == value || it.name == (properties[nameBeside(value)] ?: value) }?.let { return it.cli }
     return runCatching { linkedAgent(value, properties[nameBeside(value)]).cli }.getOrNull() ?: "claude".takeIf { value.removePrefix("a-") in OLD_AGENTS }
 }
 
-/** Puts each claude Agent Task's level in [document] on the 12-level ladder ([newClaudeLevel]); whether any changed. */
-internal fun Catalogue.onNewLadder(document: Document): Boolean {
+/** Puts each claude Agent Task's level in [document] on the 12-level ladder ([newClaudeLevel]), its Agent found as [cliOf] finds it; whether any changed. */
+internal fun Catalogue.onNewLadder(document: Document, also: List<Agent> = emptyList()): Boolean {
     var remapped = false
     for (task in agentTaskElements(document)) {
         val elements = propertyElements(task)
         val level = elements[LEVEL] ?: continue
         val old = level.getAttribute("value").trim().toIntOrNull() ?: continue
-        if (old !in NEW_CLAUDE_LEVELS || cliOf(elements.mapValues { it.value.getAttribute("value") }) != "claude") continue
+        if (old !in NEW_CLAUDE_LEVELS || cliOf(elements.mapValues { it.value.getAttribute("value") }, also) != "claude") continue
         level.setAttribute("value", newClaudeLevel(old).toString())
         remapped = true
     }
@@ -266,6 +270,23 @@ class Migration(
         agents.list(needs)
         linkSkillsById(agents.keepOld())
         return serialize(document).toByteArray()
+    }
+
+    /**
+     * [files], a Setup's from an Ants before the 12-level ladder, with the claude levels of its Agents, Processes and
+     * Templates on it ([newClaudeLevel]), as [migrate] puts the user's own there; a Task's Agent is the Setup's, else this Ants'.
+     */
+    fun onNewLadder(files: Map<String, ByteArray>): Map<String, ByteArray> {
+        fun isAgent(path: String) = path.startsWith("${AgentsInSetup.FOLDER}/") && path.endsWith(".md")
+        fun isDiagram(path: String) = listOf(ProcessesInSetup.FOLDER, "templates").any { path.startsWith("$it/") } && path.endsWith(".bpmn")
+        val agents = files.filterKeys(::isAgent).mapNotNull { (path, bytes) -> runCatching { Agent(Path.of(path), bytes.decodeToString()) }.getOrNull() }
+        return files.mapValues { (path, bytes) ->
+            when {
+                isAgent(path) -> agentOnNewLadder(bytes.decodeToString())?.toByteArray()
+                isDiagram(path) -> runCatching { parse(bytes) }.getOrNull()?.takeIf { catalogue.onNewLadder(it, agents) }?.let { serialize(it).toByteArray() }
+                else -> null
+            } ?: bytes
+        }
     }
 
     private fun giveBareBashProtectedCommand() {

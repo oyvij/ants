@@ -100,15 +100,16 @@ private fun <T : Any> SetupKind<T>.keptValuesOf(items: List<SetupItem<*>>) = kep
 
 /**
  * A Setup (ADR 0034): what the user made, without its history, as one zip laid out like ANTS_HOME with `setup.yaml`
- * holding the Ants version that wrote it. [export] writes one, [preview] reads one into what Import would do with each
- * item, and [import] lands the items the user confirmed, each on its own, into a report. A Process or Template from an
- * older Ants lands through the [Migration] ANTS_HOME gets.
+ * holding the Ants version that wrote it and the length of its claude ladder. [export] writes one, [preview] reads one
+ * into what Import would do with each item, and [import] lands the items the user confirmed, each on its own, into a
+ * report. A Process or Template from an older Ants lands through the [Migration] ANTS_HOME gets, and so do the claude
+ * levels of its Agents.
  *
  * The Kept values its kinds keep, such as those of its Secret labels and Scripts, travel only when asked for, in
  * `safe.yaml`, encrypted with the exporting Safe key (ADR 0033), which Import then needs.
  */
 @Component
-class Setup(private val kinds: List<SetupKind<*>>, build: BuildProperties, private val store: SecretStore) {
+class Setup(private val kinds: List<SetupKind<*>>, build: BuildProperties, private val store: SecretStore, private val migration: Migration) {
     private val version = build.version
 
     enum class Status(val label: String) { NEW("New"), REPLACES("Replaces"), CLASHES("Clashes") }
@@ -168,7 +169,7 @@ class Setup(private val kinds: List<SetupKind<*>>, build: BuildProperties, priva
         ZipOutputStream(bytes).use { zip ->
             val items = own().filter { ticked == null || it.key in ticked }
             val ids = items.groupBy({ it.kind }, { it.id })
-            val meta = mapOf("ants" to version) + kinds.flatMap { kind -> kind.exportSettings { it in ids[kind].orEmpty() }.entries.map { (key, value) -> key to value } }
+            val meta = mapOf("ants" to version, CLAUDE_LEVELS to Level.CLAUDE.top) + kinds.flatMap { kind -> kind.exportSettings { it in ids[kind].orEmpty() }.entries.map { (key, value) -> key to value } }
             val paths = items.flatMap { it.files.entries.map { (path, data) -> path to data } }.toMap()
             val files = mapOf(SETUP_FILE to yaml.dump(meta).toByteArray()) + paths + (if (keptValues) mapOf(SAFE_FILE to kept(items)) else emptyMap())
             for ((path, data) in files) {
@@ -195,7 +196,8 @@ class Setup(private val kinds: List<SetupKind<*>>, build: BuildProperties, priva
         val newer = runCatching { Version.parse(from) > Version.parse(version) }.getOrDefault(true)
         if (newer) throw Refused("This Setup is from Ants $from, newer than this Ants $version: update Ants first.")
         val keptValues = SAFE_FILE in files
-        val items = kinds.flatMap { kind -> kind.read(files.filterKeys { it.startsWith("${kind.folder}/") }, meta) }.map { item ->
+        val landing = if (meta[CLAUDE_LEVELS] == null) migration.onNewLadder(files) else files
+        val items = kinds.flatMap { kind -> kind.read(landing.filterKeys { it.startsWith("${kind.folder}/") }, meta) }.map { item ->
             val checked = if (item.problem == null && !item.kind.isId(item.id)) item.copy(problem = "it has no id.") else item
             Previewed(checked, when {
                 checked.kind.has(checked.id) -> Status.REPLACES
@@ -264,6 +266,9 @@ class Setup(private val kinds: List<SetupKind<*>>, build: BuildProperties, priva
 
     companion object {
         const val SETUP_FILE = "setup.yaml"
+
+        /** The key in `setup.yaml` saying how many levels claude's ladder had, which a Setup from before the 12-level one lacks. */
+        const val CLAUDE_LEVELS = "claude-levels"
 
         /** Where a Setup carries Kept values, sealed with the exporting Safe key. */
         const val SAFE_FILE = "safe.yaml"
