@@ -396,7 +396,6 @@ class MigrationTest : AntsTest() {
         assertEquals(after, file.readText())
     }
 
-    /** agent-task.bpmn under [key], its Task linked by id to the Agent [agent] (`a-writer1` or `a-coder01`) and the Skill draft, at the level [level]. */
     private fun onLevel(key: String, agent: String, level: Int) = onAgent(key, agent, if (agent == "a-writer1") "writer" else "coder",
         property("ants.skills", "k-draft1") + property("ants.name.k-draft1", "draft") + property("ants.level", "$level"))
 

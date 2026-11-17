@@ -196,7 +196,7 @@ class Setup(private val kinds: List<SetupKind<*>>, build: BuildProperties, priva
         val newer = runCatching { Version.parse(from) > Version.parse(version) }.getOrDefault(true)
         if (newer) throw Refused("This Setup is from Ants $from, newer than this Ants $version: update Ants first.")
         val keptValues = SAFE_FILE in files
-        val landing = if (meta[CLAUDE_LEVELS] == null) migration.onNewLadder(files) else files
+        val landing = if (meta[CLAUDE_LEVELS] == null) migration.setupOnNewLadder(files) else files
         val items = kinds.flatMap { kind -> kind.read(landing.filterKeys { it.startsWith("${kind.folder}/") }, meta) }.map { item ->
             val checked = if (item.problem == null && !item.kind.isId(item.id)) item.copy(problem = "it has no id.") else item
             Previewed(checked, when {
@@ -267,7 +267,6 @@ class Setup(private val kinds: List<SetupKind<*>>, build: BuildProperties, priva
     companion object {
         const val SETUP_FILE = "setup.yaml"
 
-        /** The key in `setup.yaml` saying how many levels claude's ladder had, which a Setup from before the 12-level one lacks. */
         const val CLAUDE_LEVELS = "claude-levels"
 
         /** Where a Setup carries Kept values, sealed with the exporting Safe key. */

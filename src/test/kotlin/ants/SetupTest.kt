@@ -652,7 +652,6 @@ class SetupTest : AntsTest() {
         assertEquals(listOf("k-draft1"), catalogue.agent("writer").skills)
     }
 
-    /** The agent-task diagram as the Process [key] whose Task runs the Agent [agent] at the level [level]. */
     private fun onLevel(key: String, agent: String, level: Int) = agentTaskBpmn.replace("\"agent-task\"", "\"$key\"")
         .replace("""<operaton:property name="ants.agent" value="writer" />""", """<operaton:property name="ants.agent" value="$agent" /><operaton:property name="ants.level" value="$level" />""")
 
