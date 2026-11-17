@@ -65,6 +65,8 @@ class Agent(val file: Path, text: String = file.readText(), outsideId: String? =
             return start.copy(model = model)
         }
 
+    val startOption: String get() = "$startLevel · ${launchLevel.label}"
+
     fun launchLevel(taskLevel: Int?): Level = taskLevel?.let(ladder::at) ?: launchLevel
 
     fun firstLevel(taskLevel: Int?): Int = taskLevel?.let(ladder::clamp) ?: startLevel

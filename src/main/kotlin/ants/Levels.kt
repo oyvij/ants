@@ -40,6 +40,8 @@ data class Level(val model: String, val effort: String?) {
             start = 2,
         )
 
+        val LADDERS: Map<String, Ladder> = mapOf("claude" to CLAUDE, "codex" to CODEX)
+
         fun ladder(cli: String): Ladder = if (cli == "codex") CODEX else CLAUDE
 
         fun of(text: String?): Int? = text?.toIntOrNull()?.takeIf { it >= 1 }
@@ -54,6 +56,8 @@ class Ladder(val levels: List<Level>, val start: Int, val families: Map<String, 
     val range: IntRange get() = 1..top
 
     val labels: Map<Int, String> get() = range.associateWith { at(it).label }
+
+    fun option(level: Int): String = "$level · ${at(level).label}"
 
     fun clamp(level: Int): Int = level.coerceIn(range)
 

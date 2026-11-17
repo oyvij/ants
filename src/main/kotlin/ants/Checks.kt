@@ -157,8 +157,12 @@ val modelerFacts: String = JsonMapper.shared().writeValueAsString(mapOf(
     ),
     "level" to mapOf(
         "property" to LEVEL,
-        "levels" to Level.CLAUDE.range.map(Int::toString),
-        "help" to "The model and effort it runs on, ${Level.CLAUDE.range.first} to ${Level.CLAUDE.range.last}, before its Agent's.",
+        "ladders" to Level.LADDERS.mapValues { (_, ladder) ->
+            mapOf(
+                "levels" to ladder.range.map { mapOf("value" to it.toString(), "label" to ladder.option(it)) },
+                "help" to "The model and effort it runs on, ${ladder.range.first} to ${ladder.range.last}, before its Agent's.",
+            )
+        },
         "none" to "The Agent's level",
     ),
     "runVariables" to RUN_VARIABLES,
