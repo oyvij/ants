@@ -2,6 +2,7 @@ package ants
 
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.operaton.bpm.engine.RuntimeService
 import org.springframework.beans.factory.annotation.Autowired
 import tools.jackson.databind.json.JsonMapper
 import java.nio.file.Files
@@ -33,6 +34,9 @@ class AgentTaskTest : AntsTest() {
     @Autowired
     lateinit var catalogue: Catalogue
 
+    @Autowired
+    lateinit var runtime: RuntimeService
+
     private val env = listOf("PATH", "HOME", "ANTHROPIC_API_KEY", "CLAUDE_CODE_RETRY_WATCHDOG")
 
     private fun settings(agentTasks: Int = 3, extra: String = "") = settings(claude, "agent-tasks: $agentTasks\n$extra", env)
@@ -63,11 +67,12 @@ class AgentTaskTest : AntsTest() {
     }
 
     /** Deploys [file] as the Process [key], its first Agent Task given [properties] too, and starts a Run of it. */
-    private fun startWith(key: String, properties: String, file: String = "agent-task") : String {
+    private fun startWith(key: String, properties: String, file: String = "agent-task", beforeLevelsRemap: Boolean = false) : String {
         val bpmn = javaClass.getResource("/$file.bpmn")!!.readText().replace("\"$file\"", "\"$key\"")
             .replaceFirst("""<operaton:property name="ants.skills" value="draft" />""", """<operaton:property name="ants.skills" value="draft" />$properties""")
         browser.get("/processes")
-        assertFalse("role=\"alert\"" in browser.upload("/processes", "file", "$key.bpmn", bpmn.toByteArray()).body)
+        val upload = { browser.upload("/processes", "file", "$key.bpmn", bpmn.toByteArray()) }
+        assertFalse("role=\"alert\"" in (if (beforeLevelsRemap) deployedBeforeLevelsRemap(upload) else upload()).body)
         browser.get("/processes/$key")
         return browser.post("/processes/$key/runs", mapOf("prompt" to "Say hello")).path.removePrefix("/runs/")
     }
@@ -247,12 +252,16 @@ class AgentTaskTest : AntsTest() {
     fun `a claude Agent Task launches on its Agent's level's model and effort`() {
         agentTask()
         claude.session("draft", done)
-        val ladder = mapOf(1 to ("haiku" to null), 2 to ("sonnet" to "medium"), 3 to ("opus" to "medium"), 4 to ("opus" to "high"), 5 to ("opus" to "max"))
+        val ladder = mapOf(
+            1 to ("haiku" to "low"), 2 to ("haiku" to "medium"), 3 to ("haiku" to "high"),
+            4 to ("sonnet" to "low"), 5 to ("sonnet" to "medium"), 6 to ("sonnet" to "high"), 7 to ("sonnet" to "max"),
+            8 to ("opus" to "low"), 9 to ("opus" to "medium"), 10 to ("opus" to "high"), 11 to ("opus" to "xhigh"), 12 to ("opus" to "max"),
+        )
         for ((level, expected) in ladder) assertEquals(expected, modelAndEffort("level: $level\n"))
     }
 
     @Test
-    fun `an Agent with neither level nor model launches on level 2`() {
+    fun `an Agent with neither level nor model launches on level 5, sonnet medium`() {
         agentTask()
         claude.session("draft", done)
         assertEquals("sonnet" to "medium", modelAndEffort(""))
@@ -262,9 +271,9 @@ class AgentTaskTest : AntsTest() {
     fun `a pinned model launches on its model ID with the effort of its family's level, and a level goes before it`() {
         agentTask()
         claude.session("draft", done)
-        val pinned = mapOf("claude-haiku-4-5-20251001" to null, "claude-sonnet-5-5" to "medium", "claude-opus-5-5[1m]" to "medium")
+        val pinned = mapOf("claude-haiku-4-5-20251001" to "medium", "claude-sonnet-5-5" to "medium", "claude-opus-5-5[1m]" to "medium")
         for ((model, effort) in pinned) assertEquals(model to effort, modelAndEffort("model: $model\n"))
-        assertEquals("opus" to "high", modelAndEffort("level: 4\nmodel: claude-sonnet-5-5\n"))
+        assertEquals("opus" to "high", modelAndEffort("level: 10\nmodel: claude-sonnet-5-5\n"))
     }
 
     private val failed = """{"type":"result","subtype":"error_max_turns","is_error":true,"session_id":"${'$'}SESSION"}"""
@@ -290,9 +299,9 @@ class AgentTaskTest : AntsTest() {
     }
 
     @Test
-    fun `a failed Task resumes its session one level up, told that the last attempt failed and why`() {
-        val (first, retry) = failedOnce("level: 2\n")
-        assertEquals("sonnet" to "medium", first.level())
+    fun `a failed Task on a sonnet level resumes its session on opus medium, told that the last attempt failed and why`() {
+        val (first, retry) = failedOnce("level: 6\n")
+        assertEquals("sonnet" to "high", first.level())
         assertEquals("opus" to "medium", retry.level())
         assertEquals(first.flag("--session-id"), retry.flag("--resume"))
         assertEquals(null, retry.flag("--session-id"))
@@ -301,10 +310,38 @@ class AgentTaskTest : AntsTest() {
     }
 
     @Test
-    fun `a failed Task on level 5 retries on level 5`() {
-        val (first, retry) = failedOnce("level: 5\n")
+    fun `a failed Task on opus max retries on opus max`() {
+        val (first, retry) = failedOnce("level: 12\n")
         assertEquals("opus" to "max", first.level())
         assertEquals("opus" to "max", retry.level())
+    }
+
+    @Test
+    fun `a failed Task on a haiku level retries on sonnet medium`() {
+        val (first, retry) = failedOnce("level: 1\n")
+        assertEquals("haiku" to "low", first.level())
+        assertEquals("sonnet" to "medium", retry.level())
+    }
+
+    @Test
+    fun `a failed Task on haiku model with no level starts on haiku medium and retries on sonnet medium`() {
+        val (first, retry) = failedOnce("model: haiku\n")
+        assertEquals("haiku" to "medium", first.level())
+        assertEquals("sonnet" to "medium", retry.level())
+    }
+
+    @Test
+    fun `an Agent on a level above claude's top launches at opus max`() {
+        agentTask()
+        claude.session("draft", done)
+        assertEquals("opus" to "max", modelAndEffort("level: 13\n"))
+    }
+
+    @Test
+    fun `an Agent naming a model and no level starts on its model's medium`() {
+        agentTask()
+        claude.session("draft", done)
+        for (model in listOf("haiku", "sonnet", "opus")) assertEquals(model to "medium", modelAndEffort("model: $model\n"))
     }
 
     @Test
@@ -319,18 +356,18 @@ class AgentTaskTest : AntsTest() {
         agentTask(agent = "level: 1\n", retries = 3)
         claude.session("draft", 1, failed)
         claude.session("draft", done)
-        val run = startWith("task-level-retry", property("ants.level", "3"))
+        val run = startWith("task-level-retry", property("ants.level", "10"))
         eventually { assertContains(page(run), """id="state">Completed<""") }
-        assertEquals(listOf("opus" to "medium", "opus" to "high"), claude.launches("draft").map { it.level() })
+        assertEquals(listOf("opus" to "high", "opus" to "xhigh"), claude.launches("draft").map { it.level() })
     }
 
     @Test
     fun `a Task still failing after the cap's retries becomes an incident`() {
-        agentTask(agent = "level: 3\n", retries = 2)
+        agentTask(agent = "level: 9\n", retries = 2)
         claude.session("draft", failed)
         val run = start()
         eventually { assertContains(page(run), "<dt>draft</dt><dd>[failed] claude ended without a Result: error_max_turns</dd>") }
-        assertEquals(listOf("opus" to "medium", "opus" to "high", "opus" to "max"), claude.launches("draft").map { it.level() })
+        assertEquals(listOf("opus" to "medium", "opus" to "high", "opus" to "xhigh"), claude.launches("draft").map { it.level() })
     }
 
     @Test
@@ -352,7 +389,40 @@ class AgentTaskTest : AntsTest() {
         eventually { assertEquals(3, claude.launches("draft").size) }
         browser.post(entry(run), mapOf("action" to "fresh", "instruction" to ""))
         eventually { assertEquals(4, claude.launches("draft").size) }
-        assertEquals(listOf("haiku" to null, "sonnet" to "medium", "sonnet" to "medium", "sonnet" to "medium"), claude.launches("draft").map { it.level() })
+        assertEquals(listOf("haiku" to "low", "sonnet" to "medium", "sonnet" to "medium", "sonnet" to "medium"), claude.launches("draft").map { it.level() })
+    }
+
+    @Test
+    fun `a Task on a Process version deployed before the levels remap launches on its old level's model and effort, and its chip shows them`() {
+        agentTask()
+        claude.session("draft", done)
+        val run = startWith("old-ladder-level", property("ants.level", "3"), beforeLevelsRemap = true)
+        eventually { assertContains(page(run), """id="state">Completed<""") }
+        assertEquals("opus" to "medium", claude.launches("draft").single().level())
+        assertContains(page(run), """title="opus · medium effort · 0 of 0 retries"""")
+    }
+
+    @Test
+    fun `a Task on a Process version deployed after the levels remap launches on its level as it is`() {
+        agentTask()
+        claude.session("draft", done)
+        val run = startWith("new-ladder-level", property("ants.level", "3"))
+        eventually { assertContains(page(run), """id="state">Completed<""") }
+        assertEquals("haiku" to "high", claude.launches("draft").single().level())
+    }
+
+    @Test
+    fun `a Run whose retry reached old level 2 before the upgrade relaunches on sonnet medium`() {
+        agentTask(agent = "level: 1\n")
+        claude.session("draft", 1, failed)
+        claude.session("draft", done)
+        val run = start()
+        val notification = entry(run)
+        val execution = runtime.createExecutionQuery().processInstanceId(run).activityId("draft").singleResult()!!
+        runtime.setVariableLocal(execution.id, "ants.reached-level", 2)
+        browser.post(notification, mapOf("action" to "continue", "instruction" to "Try again."))
+        eventually { assertContains(page(run), """id="state">Completed<""") }
+        assertEquals(listOf("haiku" to "low", "sonnet" to "medium"), claude.launches("draft").map { it.level() })
     }
 
     @Test
@@ -360,7 +430,7 @@ class AgentTaskTest : AntsTest() {
         agentTask()
         claude.session("draft", done)
         home.resolve("agents/writer.md").writeText("---\nlevel: 1\nmodel: claude-haiku-4-5-20251001\nskills: draft\n---\nWrite plainly.\n")
-        val run = startWith("task-level", property("ants.level", "5"))
+        val run = startWith("task-level", property("ants.level", "12"))
         eventually { assertContains(page(run), """id="state">Completed<""") }
         val launch = claude.launches("draft").single()
         assertEquals("opus" to "max", launch.flag("--model") to launch.flag("--effort"))

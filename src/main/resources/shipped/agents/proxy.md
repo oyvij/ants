@@ -2,7 +2,7 @@
 id: a-proxy
 name: proxy
 description: Answers a Round as the user would, from their Answer History and the Vault. Only reads.
-level: 2
+level: 5
 skills: k-search-knowledge
 tools: Read, Grep, Glob
 ---

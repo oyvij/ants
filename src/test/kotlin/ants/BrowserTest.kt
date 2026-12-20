@@ -1729,10 +1729,43 @@ class BrowserTest : AntsTest() {
         assertThat(label("Level")).hasValue("")
         checked({ "name=\"ants.level\" value=\"5\"" in it }) { label("Level").selectOption("5") }
         checked({ "ants.level" !in it }) { label("Level").selectOption("") }
-        checked({ "name=\"ants.level\" value=\"1\"" in it }) { label("Level").selectOption("1") }
+        checked({ "name=\"ants.level\" value=\"12\"" in it }) { label("Level").selectOption("12") }
         shape("end").click()
         shape("draft").click()
-        assertThat(label("Level")).hasValue("1")
+        assertThat(label("Level")).hasValue("12")
+    }
+
+    private val levelOptions get() = label("Level").locator("option")
+
+    @Test
+    fun `the Level picker names each level's model and effort for the Agent's CLI, and switches with the Agent`() = browse {
+        agentTask(null, mapOf("draft" to null))
+        home.resolve("agents/coder.md").writeText("---\ncli: codex\nskills: draft\n---\nCode.\n")
+        http.import("agent-task.bpmn")
+        page.navigate(url("/processes/agent-task/edit"))
+        shape("draft").click()
+        val claude = arrayOf("The Agent's level (5 · sonnet medium)",
+            "1 · haiku low", "2 · haiku medium", "3 · haiku high",
+            "4 · sonnet low", "5 · sonnet medium", "6 · sonnet high", "7 · sonnet max",
+            "8 · opus low", "9 · opus medium", "10 · opus high", "11 · opus xhigh", "12 · opus max")
+        assertThat(levelOptions).hasText(claude)
+        assertThat(panel).containsText("The model and effort it runs on, 1 to 12, before its Agent's.")
+        label("Agent").selectOption("coder")
+        assertThat(levelOptions).hasText(arrayOf("The Agent's level (2 · gpt-5.2-codex low)",
+            "1 · gpt-5.1-codex-mini low", "2 · gpt-5.2-codex low", "3 · gpt-5.2-codex medium", "4 · gpt-5.2-codex high", "5 · gpt-5.2-codex xhigh"))
+        assertThat(panel).containsText("The model and effort it runs on, 1 to 5, before its Agent's.")
+        checked({ "name=\"ants.level\" value=\"4\"" in it }) { label("Level").selectOption("4") }
+        label("Agent").selectOption("writer")
+        assertThat(levelOptions).hasText(claude)
+    }
+
+    @Test
+    fun `the Level picker's default names the model an Agent with a model and no level launches on`() = browse {
+        agentTask(null, mapOf("draft" to null), agent = "model: opus\n")
+        http.import("agent-task.bpmn")
+        page.navigate(url("/processes/agent-task/edit"))
+        shape("draft").click()
+        assertThat(levelOptions.first()).hasText("The Agent's level (9 · opus medium)")
     }
 
     @Test
@@ -1914,7 +1947,7 @@ class BrowserTest : AntsTest() {
     @Test
     fun `on the Run page an Agent Task that retried shows its model chip with its badge, and its detail on hover`() = browse {
         val claude = FakeClaude()
-        agentTask(claude, agent = "level: 3\n", retries = 2)
+        agentTask(claude, agent = "level: 9\n", retries = 2)
         claude.session("draft", 1, """{"type":"result","subtype":"error_max_turns","is_error":true,"session_id":"${'$'}SESSION"}""")
         claude.session("draft", """{"type":"result","subtype":"success","is_error":false,"session_id":"${'$'}SESSION","structured_output":{"outcome":"done","summary":"Drafted.","output":{"text":"Hello"}}}""")
         http.import("agent-task.bpmn")
@@ -5703,6 +5736,35 @@ class BrowserTest : AntsTest() {
         page.fill("fieldset[data-cli=codex] input[name=model]", "gpt-5-codex")
         page.click("button[form=agent]")
         eventually { assertContains(file.readText(), "cli: codex\nskills: kept, chip-skill\nsandbox: workspace-write\nmodel: gpt-5-codex\n") }
+    }
+
+    @Test
+    fun `the Agent page's Level select offers the labelled levels of the Agent's CLI and saves the bare number`() = browse {
+        val file = home.resolve("agents").createDirectories().resolve("leveler.md")
+        file.writeText("---\nid: a-level01\nname: leveler\ncli: claude\ntools: Read\nlevel: 9\n---\nLevel.\n")
+        page.navigate(url("/agents/leveler"))
+
+        val level = page.locator("select[name=level]:visible")
+        assertThat(level).hasValue("9")
+        assertThat(level.locator("option")).hasCount(13)
+        assertThat(level.locator("option").first()).hasText("default · 5 · sonnet medium, or the pinned model's")
+        assertThat(level.locator("option[value='1']")).hasText("1 · haiku low")
+        assertThat(level.locator("option[value='12']")).hasText("12 · opus max")
+
+        page.selectOption("select[name=cli]", "codex")
+        assertThat(level.locator("option")).hasCount(6)
+        assertThat(level.locator("option").first()).hasText("default · 2 · gpt-5.2-codex low, or the pinned model's")
+        assertThat(level.locator("option[value='5']")).hasText("5 · gpt-5.2-codex xhigh")
+
+        page.selectOption("select[name=cli]", "claude")
+        level.selectOption("12")
+        page.click("button[form=agent]")
+        eventually { assertContains(file.readText(), "tools: Read\nlevel: 12\n") }
+
+        page.navigate(url("/agents/leveler"))
+        level.selectOption("")
+        page.click("button[form=agent]")
+        eventually { assertFalse("level:" in file.readText()) }
     }
 
     private fun misalignedFields() = (page.evaluate("""() => {

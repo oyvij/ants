@@ -352,7 +352,7 @@ class SetupTest : AntsTest() {
         val some = entries(setup.export(setOf("secrets/npm", "settings/theme", "profiles/work")))
         assertEquals(setOf("setup.yaml", "profiles/work/AGENTS.md"), some.keys)
         assertEquals(
-            setOf("ants", "secrets", "lookups", "theme", "profiles"),
+            setOf("ants", "claude-levels", "secrets", "lookups", "theme", "profiles"),
             (yaml.load<Map<*, *>>(some.getValue("setup.yaml")).keys),
             "Only the ticked Settings go in: ${some.getValue("setup.yaml")}",
         )
@@ -650,5 +650,50 @@ class SetupTest : AntsTest() {
         assertContains(deployed, "\"ants.skills\"")
         assertFalse("\"ants.skill\"" in deployed, deployed)
         assertEquals(listOf("k-draft1"), catalogue.agent("writer").skills)
+    }
+
+    private fun onLevel(key: String, agent: String, level: Int) = agentTaskBpmn.replace("\"agent-task\"", "\"$key\"")
+        .replace("""<operaton:property name="ants.agent" value="writer" />""", """<operaton:property name="ants.agent" value="$agent" /><operaton:property name="ants.level" value="$level" />""")
+
+    private fun levelOf(bpmn: String) = Regex("""name="ants.level" value="(\d+)"""").find(bpmn)?.groupValues?.get(1)?.toInt()
+
+    private fun deployed(key: String) = repository.getProcessModel(repository.createProcessDefinitionQuery().processDefinitionKey(key).latestVersion().singleResult()!!.id)!!.readAllBytes().decodeToString()
+
+    private fun setupOf(setupYaml: String) = zip(mapOf(
+        "setup.yaml" to setupYaml,
+        "agents/thinker.md" to "---\nid: a-think01\nname: thinker\nlevel: 3\nskills: k-draft1\n---\nThink.\n",
+        "agents/coder.md" to "---\nid: a-coder01\nname: coder\ncli: codex\nlevel: 3\nskills: k-draft1\n---\nCode.\n",
+        "skills/draft/SKILL.md" to "---\nname: draft\ndescription: Drafts.\n---\nDo it.\n",
+        "skills/draft/ants.yaml" to "id: k-draft1\n",
+        "processes/on-thinker.bpmn" to onLevel("on-thinker", "a-think01", 2),
+        "processes/on-coder.bpmn" to onLevel("on-coder", "a-coder01", 2),
+        "templates/on-thinker.bpmn" to onLevel("on_thinker", "a-think01", 4),
+    ))
+
+    private fun importAll(zip: ByteArray) {
+        val report = setup.import(zip, all(setup.preview(zip)))
+        assertFalse(report.any { it.outcome == Setup.Outcome.REFUSED || it.outcome == Setup.Outcome.SKIPPED }, report.toString())
+    }
+
+    @Test
+    fun `a Setup from an Ants before the 12-level ladder lands its claude levels remapped, its codex ones as they were`() {
+        importAll(setupOf("ants: 0.0.1\n"))
+
+        assertEquals(9, catalogue.agent("thinker").level)
+        assertEquals(3, catalogue.agent("coder").level)
+        assertEquals(5, levelOf(deployed("on-thinker")))
+        assertEquals(2, levelOf(deployed("on-coder")))
+        assertEquals(10, levelOf(home.resolve("templates/on-thinker.bpmn").readText()))
+    }
+
+    @Test
+    fun `a Setup this Ants exports says its levels are on the 12-level ladder, so they land as they are`() {
+        assertEquals(12, yaml.load<Map<*, *>>(entries(setup.export()).getValue("setup.yaml"))["claude-levels"])
+
+        importAll(setupOf("ants: 0.0.1\nclaude-levels: 12\n"))
+
+        assertEquals(3, catalogue.agent("thinker").level)
+        assertEquals(2, levelOf(deployed("on-thinker")))
+        assertEquals(4, levelOf(home.resolve("templates/on-thinker.bpmn").readText()))
     }
 }

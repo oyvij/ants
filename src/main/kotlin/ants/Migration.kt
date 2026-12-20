@@ -14,6 +14,8 @@ import org.springframework.stereotype.Component
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 import java.nio.file.Path
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.createParentDirectories
 import kotlin.io.path.exists
@@ -23,6 +25,8 @@ import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
+
+private const val LEVELS_MARKER = "migrated/levels"
 
 /** The property an Agent Task named its one Skill by before ADR 0024; only the migration reads it. */
 private const val OLD_SKILL = "ants.skill"
@@ -53,15 +57,15 @@ private class OldAgent(val newName: String, val skills: List<String>, val level:
 
 /** The shipped Agents from before ADR 0027, by name. */
 private val OLD_AGENTS = mapOf(
-    "scout" to OldAgent("lead", listOf("search-knowledge"), 2),
-    "griller" to OldAgent("lead", listOf("grilling"), 3),
-    "planner" to OldAgent("lead", listOf("to-spec", "to-tickets"), 3),
-    "architect" to OldAgent("lead", emptyList(), 4),
-    "storyteller" to OldAgent("lead", listOf("walkthrough"), 2),
-    "implementer" to OldAgent("engineer", listOf("implement", "tdd", "code-review", "codebase-design"), 3),
-    "pr" to OldAgent("engineer", listOf("pr"), 2),
-    "answerer" to OldAgent("proxy", listOf("search-knowledge"), 2),
-    "knowledge" to OldAgent("librarian", listOf("update-knowledge", "init-vault", "search-knowledge"), 2),
+    "scout" to OldAgent("lead", listOf("search-knowledge"), 5),
+    "griller" to OldAgent("lead", listOf("grilling"), 9),
+    "planner" to OldAgent("lead", listOf("to-spec", "to-tickets"), 9),
+    "architect" to OldAgent("lead", emptyList(), 10),
+    "storyteller" to OldAgent("lead", listOf("walkthrough"), 5),
+    "implementer" to OldAgent("engineer", listOf("implement", "tdd", "code-review", "codebase-design"), 9),
+    "pr" to OldAgent("engineer", listOf("pr"), 5),
+    "answerer" to OldAgent("proxy", listOf("search-knowledge"), 5),
+    "knowledge" to OldAgent("librarian", listOf("update-knowledge", "init-vault", "search-knowledge"), 5),
 )
 
 /**
@@ -118,6 +122,36 @@ private fun Catalogue.onNewAgents(document: Document): Boolean {
     return moved
 }
 
+private val NEW_CLAUDE_LEVELS = mapOf(1 to 2, 2 to 5, 3 to 9, 4 to 10, 5 to 12)
+
+internal fun newClaudeLevel(level: Int): Int = NEW_CLAUDE_LEVELS[level] ?: level
+
+private fun Catalogue.cliOf(properties: Map<String, String>, setupAgents: List<Agent>): String? {
+    val value = properties[AGENT]?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    setupAgents.firstOrNull { it.id == value || it.name == (properties[nameBeside(value)] ?: value) }?.let { return it.cli }
+    return runCatching { linkedAgent(value, properties[nameBeside(value)]).cli }.getOrNull() ?: "claude".takeIf { value.removePrefix("a-") in OLD_AGENTS }
+}
+
+internal fun Catalogue.onNewLadder(document: Document, setupAgents: List<Agent> = emptyList()): Boolean {
+    var remapped = false
+    for (task in agentTaskElements(document)) {
+        val elements = propertyElements(task)
+        val level = elements[LEVEL] ?: continue
+        val old = level.getAttribute("value").trim().toIntOrNull() ?: continue
+        if (old !in NEW_CLAUDE_LEVELS || cliOf(elements.mapValues { it.value.getAttribute("value") }, setupAgents) != "claude") continue
+        level.setAttribute("value", newClaudeLevel(old).toString())
+        remapped = true
+    }
+    return remapped
+}
+
+internal fun agentOnNewLadder(text: String): String? {
+    val agent = runCatching { Agent(Path.of("agent.md"), text) }.getOrNull() ?: return null
+    val old = agent.level?.takeIf { agent.cli == "claude" && it in NEW_CLAUDE_LEVELS } ?: return null
+    val (meta, body) = frontmatter(text)
+    return "---\n" + yaml.dump(LinkedHashMap(meta).apply { put("level", newClaudeLevel(old)) }) + "---\n" + body
+}
+
 /**
  * Brings the user's own files to ADR 0024's shape once, as Ants starts, before anything deploys or launches: each Agent
  * Task of the latest user Processes and of the user's Templates that names one Skill (`ants.skill=X`) lists it in
@@ -127,7 +161,9 @@ private fun Catalogue.onNewAgents(document: Document): Boolean {
  * Task's Assignment, Skills, schema and toggles. The user's Agents list what the Tasks of the migrated Templates and of
  * the Processes that deploy now do, and the user's Skills drop their Ants metadata and `result.schema.json`. A Process
  * the Checks refuse stays as it was, and so do its Agents' lists and its Skills; its Runs fail saying why ([unmigrated]).
- * A Task naming an old shipped Agent runs on its new one ([move], ADR 0027). Each changed file keeps its old version
+ * A Task naming an old shipped Agent runs on its new one ([move], ADR 0027). Once, the claude levels of these Tasks, of
+ * the Process Drafts' and of the user's Agents and Agent Drafts go on the 12-level ladder ([newClaudeLevel]), before a
+ * move pins an old shipped Agent's level, which is already on it ([levelsRemappedAt]). Each changed file keeps its old version
  * beside it as `<file>.old`; a Process keeps its older version. What is already in the new shape is left as it is.
  */
 @Component
@@ -139,6 +175,11 @@ class Migration(
     @EventListener(ApplicationReadyEvent::class)
     @Order(Ordered.HIGHEST_PRECEDENCE) // before the shipped Processes deploy and Agent Tasks launch
     fun migrate() {
+        val levels = home.resolve(LEVELS_MARKER)
+        val remapLevels = !levels.exists()
+        val remappedAt = Instant.now().truncatedTo(ChronoUnit.MILLIS)
+        fun remapped(document: Document) = remapLevels && catalogue.onNewLadder(document)
+        if (remapLevels) levels.createParentDirectories().writeText("$remappedAt\n")
         val shipped = shippedJobs()
         val templates = home.resolve("templates").takeIf { it.exists() }?.listDirectoryEntries("*.bpmn").orEmpty().mapNotNull { file ->
             runCatching { parse(file.readBytes()) }.onFailure { log.warn("The Template $file can't be read to migrate it: ${it.message}") }.getOrNull()?.let { file to it }
@@ -152,11 +193,13 @@ class Migration(
         val changedTemplates = templates.filter { (_, document) ->
             val (named, own) = migrate(document, shipped)
             needs = needs.and(own)
-            catalogue.onNewAgents(document) || named.isNotEmpty()
+            val levelsRemapped = remapped(document)
+            catalogue.onNewAgents(document) || levelsRemapped || named.isNotEmpty()
         }
         val changedProcesses = saved.mapNotNull { (process, document) ->
             val (named, own) = migrate(document, shipped)
-            if (catalogue.onNewAgents(document) || named.isNotEmpty()) Changed(process, document, named, own) else null
+            val levelsRemapped = remapped(document)
+            if (catalogue.onNewAgents(document) || levelsRemapped || named.isNotEmpty()) Changed(process, document, named, own) else null
         }
         agents.list(needs)
         for ((file, document) in changedTemplates) {
@@ -179,9 +222,24 @@ class Migration(
         skills(failed)
         linkSkillsById(keptOld + giveIds(keptOld))
         links(changedTemplates.map { it.first }.toSet())
-        processDrafts()
+        processDrafts(::remapped)
         giveBareBashProtectedCommand()
+        if (remapLevels) rewriteYourAgents(::agentOnNewLadder)
     }
+
+    fun levelsRemappedAt(): Instant? = home.resolve(LEVELS_MARKER).takeIf { it.exists() }?.let { Instant.parse(it.readText().trim()) }
+
+    fun taskLevel(task: LockedExternalTask, cli: String): Int? = Level.of(task.extensionProperties[LEVEL])?.let {
+        if (deployedBeforeLevelsRemap(task.processDefinitionId)) oldLevelOnNewLadder(it, cli) else it
+    }
+
+    private fun deployedBeforeLevelsRemap(processDefinitionId: String): Boolean {
+        val remappedAt = levelsRemappedAt() ?: return false
+        val deployment = repository.getProcessDefinition(processDefinitionId).deploymentId
+        return repository.createDeploymentQuery().deploymentId(deployment).singleResult()!!.deploymentTime.toInstant() < remappedAt
+    }
+
+    fun oldLevelOnNewLadder(level: Int, cli: String): Int = if (cli == "claude") newClaudeLevel(level) else level
 
     /**
      * [bpmn], a Process or Template from a Setup of an older Ants, in today's shape, as [migrate] brings the user's own
@@ -198,22 +256,39 @@ class Migration(
         return serialize(document).toByteArray()
     }
 
+    fun setupOnNewLadder(files: Map<String, ByteArray>): Map<String, ByteArray> {
+        fun isAgent(path: String) = path.startsWith("${AgentsInSetup.FOLDER}/") && path.endsWith(".md")
+        fun isDiagram(path: String) = listOf(ProcessesInSetup.FOLDER, "templates").any { path.startsWith("$it/") } && path.endsWith(".bpmn")
+        val agents = files.filterKeys(::isAgent).mapNotNull { (path, bytes) -> runCatching { Agent(Path.of(path), bytes.decodeToString()) }.getOrNull() }
+        return files.mapValues { (path, bytes) ->
+            when {
+                isAgent(path) -> agentOnNewLadder(bytes.decodeToString())?.toByteArray()
+                isDiagram(path) -> runCatching { parse(bytes) }.getOrNull()?.takeIf { catalogue.onNewLadder(it, agents) }?.let { serialize(it).toByteArray() }
+                else -> null
+            } ?: bytes
+        }
+    }
+
     private fun giveBareBashProtectedCommand() {
         val done = home.resolve("migrated/protected-command")
         if (done.exists()) return
+        rewriteYourAgents(::withProtectedCommand)
+        done.createParentDirectories().writeText("")
+    }
+
+    private fun rewriteYourAgents(rewritten: (String) -> String?) {
         for (agent in catalogue.agents(withHidden = true).filter { it.file.parent == catalogue.yourAgents }) {
             val text = agent.file.readText()
-            val given = withProtectedCommand(text) ?: continue
+            val now = rewritten(text) ?: continue
             agent.file.resolveSibling("${agent.file.fileName}.old").writeText(text)
-            agent.file.writeAtomically(given)
+            agent.file.writeAtomically(now)
         }
         for (draft in drafts.all(DraftKind.AGENT)) {
-            val given = withProtectedCommand(draft.content) ?: continue
+            val now = rewritten(draft.content) ?: continue
             val file = drafts.file(DraftKind.AGENT, draft.id)
             file.resolveSibling("${file.fileName}.old").writeBytes(file.readBytes())
-            drafts.save(DraftKind.AGENT, DraftPage(draft.id, draft.key, draft.name, given), DraftFrom(draft.version))
+            drafts.save(DraftKind.AGENT, DraftPage(draft.id, draft.key, draft.name, now), DraftFrom(draft.version))
         }
-        done.createParentDirectories().writeText("")
     }
 
     private fun withProtectedCommand(text: String): String? {
@@ -224,11 +299,15 @@ class Migration(
         return "---\n" + yaml.dump(LinkedHashMap(meta).apply { put("tools", (tools + ProtectedCommands.AGENT_TOOL).joinToString(", ")) }) + "---\n" + body
     }
 
-    /** Moves each Process Draft's Agent Tasks off the old shipped Agents they name ([move]), keeping the old Draft beside it. */
-    private fun processDrafts() {
+    /**
+     * Moves each Process Draft's Agent Tasks off the old shipped Agents they name ([move]), their levels first put on
+     * the 12-level ladder as [remapped] does, keeping the old Draft beside it.
+     */
+    private fun processDrafts(remapped: (Document) -> Boolean) {
         for (draft in drafts.all(DraftKind.PROCESS)) {
             val document = runCatching { parse(draft.content.toByteArray()) }.getOrNull() ?: continue
-            if (!catalogue.onNewAgents(document)) continue
+            val levelsRemapped = remapped(document)
+            if (!catalogue.onNewAgents(document) && !levelsRemapped) continue
             val file = drafts.file(DraftKind.PROCESS, draft.id)
             file.resolveSibling("${file.fileName}.old").writeBytes(file.readBytes())
             drafts.save(DraftKind.PROCESS, DraftPage(draft.id, draft.key, draft.name, serialize(document)), DraftFrom(draft.version))

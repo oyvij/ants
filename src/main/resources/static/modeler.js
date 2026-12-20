@@ -754,13 +754,14 @@ async function agentPanel(element, box) {
         placeholder: "No Result schema: the Task hands back done or stuck and a summary. Give one here to read its Result's fields.",
         oninput: () => write({"ants.result-schema": override.value.trim() || undefined}),
     })
+    const ladder = level.ladders[agent?.cli] || level.ladders.claude
     const levelSelect = el("select", {onchange: () => write({[level.property]: levelSelect.value || undefined})},
-        el("option", {value: "", textContent: level.none, selected: !props[level.property]}),
-        ...level.levels.map(value => el("option", {value, textContent: value, selected: value === props[level.property]})))
+        el("option", {value: "", textContent: agent ? `${level.none} (${agent.levelOption})` : level.none, selected: !props[level.property]}),
+        ...ladder.levels.map(({value, label}) => el("option", {value, textContent: label, selected: value === props[level.property]})))
     box.replaceChildren(
         field("Agent", "Who does it.", agentSelect, draftMark(agent), editAgent, newAgent),
         props["ants.agent"] && !agent ? note("warn", `No Agent folder holds "${props["ants.agent"]}".`) : "",
-        field("Level", level.help, levelSelect),
+        field("Level", ladder.help, levelSelect),
         field("Assignment", "The job, in a few lines. Leave it out when the Task lists one Skill: that Skill is then the job.", assignment),
         field("Skills", "What the Agent may use for it: all of its Skills, none, or only the ones ticked.", modeSelect,
             el("div", {className: "skillpick"}, ...(skillRows.length ? skillRows : [note("muted small", agent ? "The Agent has no Skills." : "Pick an Agent to see its Skills.")])),

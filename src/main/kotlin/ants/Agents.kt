@@ -134,7 +134,7 @@ class Agents(
         fun marker(published: Boolean, draft: Boolean) = DraftState.of(published, draft).takeIf { it != DraftState.PUBLISHED }?.let { mapOf("css" to it.css, "label" to it.label) }
         fun agent(agent: Agent, name: String, draft: Map<String, String>?) =
             mapOf("id" to agent.id, "name" to name, "description" to catalogue.description(agent), "skills" to catalogue.allowedNames(agent), "own" to (agent.file.parent == folder), "shipped" to catalogue.shipped(agent),
-                "folder" to agent.file.parent.toString(), "draft" to draft)
+                "folder" to agent.file.parent.toString(), "draft" to draft, "cli" to agent.cli, "levelOption" to agent.launchLevel.option(agent.startLevel))
         fun skill(skill: Skill, name: String, own: Boolean, draft: Map<String, String>?) =
             mapOf("id" to skill.id, "name" to name, "description" to skill.description, "own" to own, "folder" to skill.folder.parent.toString(), "draft" to draft)
         fun script(script: Script, name: String, draft: Map<String, String>?): Map<String, Any?> {
@@ -448,7 +448,7 @@ data class AgentForm(
     fun error() = nameError("An Agent", name) ?: when {
         cli !in CLIS -> "Ants runs only ${CLIS.joinToString(" or ")}, not $cli."
         subagent && cli != "claude" -> "Only a claude Agent can be offered as a Subagent."
-        level.isNotEmpty() && level.toIntOrNull() !in Level.RANGE -> "A level is ${Level.RANGE.first} to ${Level.RANGE.last}, not $level."
+        level.isNotEmpty() && level.toIntOrNull() !in Level.ladder(cli).range -> "A $cli level is 1 to ${Level.ladder(cli).top}, not $level."
         else -> Agent.sandboxError(cli, sandbox)
     }
 

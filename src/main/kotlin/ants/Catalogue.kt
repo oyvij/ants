@@ -54,22 +54,22 @@ class Agent(val file: Path, text: String = file.readText(), outsideId: String? =
     val model = meta["model"]?.toString()
     val level: Int? = Level.of(meta["level"]?.toString())
 
-    val startLevel: Int get() = level ?: model?.let(Level::family) ?: Level.START
+    val ladder: Ladder get() = Level.ladder(cli)
+
+    val startLevel: Int get() = ladder.clamp(level ?: model?.let(ladder::family) ?: ladder.start)
 
     val launchLevel: Level
         get() {
-            val ladder = ladder(startLevel)
-            if (level != null || model == null) return ladder
-            return ladder.copy(model = model)
+            val start = ladder.at(startLevel)
+            if (level != null || model == null) return start
+            return start.copy(model = model)
         }
 
-    fun launchLevel(taskLevel: Int?): Level = taskLevel?.let(::ladder) ?: launchLevel
+    fun launchLevel(taskLevel: Int?): Level = taskLevel?.let(ladder::at) ?: launchLevel
 
-    fun firstLevel(taskLevel: Int?): Int = taskLevel ?: startLevel
+    fun firstLevel(taskLevel: Int?): Int = taskLevel?.let(ladder::clamp) ?: startLevel
 
-    fun launchLevel(taskLevel: Int?, onLevel: Int): Level = if (onLevel == firstLevel(taskLevel)) launchLevel(taskLevel) else ladder(onLevel)
-
-    private fun ladder(level: Int): Level = if (cli == "codex") Level.codex(level) else Level.claude(level)
+    fun launchLevel(taskLevel: Int?, onLevel: Int): Level = if (onLevel == firstLevel(taskLevel)) launchLevel(taskLevel) else ladder.at(onLevel)
 
     /** What a codex Agent may do instead of tools: its `--sandbox`, one of [SANDBOXES]. */
     val sandbox = meta["sandbox"]?.toString() ?: "workspace-write"
