@@ -1,5 +1,6 @@
 package ants
 
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
@@ -12,6 +13,9 @@ import kotlin.test.assertTrue
 
 class UsedByTest : AntsTest() {
     private val browser by lazy { browser().also { it.login() } }
+
+    @BeforeEach
+    fun ownSettings() = settings(null)
 
     private fun get(path: String) = browser.get(path).body.replace("&#34;", "\"")
 
