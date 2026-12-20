@@ -3,8 +3,8 @@ import java.security.MessageDigest
 import java.util.HexFormat
 
 plugins {
-    kotlin("jvm") version "2.4.21"
-    kotlin("plugin.spring") version "2.4.21"
+    kotlin("jvm") version "2.5.0"
+    kotlin("plugin.spring") version "2.5.0"
     id("org.springframework.boot") version "4.2.0"
     id("gg.jte.gradle") version "3.2.5"
     id("com.github.node-gradle.node") version "7.1.0"
@@ -47,7 +47,7 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation(kotlin("test"))
     // BrowserTest.
-    testImplementation("com.microsoft.playwright:playwright:1.65.1")
+    testImplementation("com.microsoft.playwright:playwright:1.65.2")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
