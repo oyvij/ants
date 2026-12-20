@@ -872,8 +872,8 @@ packages:
   semver-compare@1.0.0:
     resolution: {integrity: sha512-YM3/ITh2MJ5MtzaM429anh+x2jiLVjqILF4m4oyQB18W7Ggea7BfqdH/wGMK7dDiMghv/6WG7znWMwUDzJiXow==}
 
-  semver@7.8.5:
-    resolution: {integrity: sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA==}
+  semver@7.8.6:
+    resolution: {integrity: sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==}
     engines: {node: '>=10'}
     hasBin: true
 
@@ -1235,7 +1235,7 @@ snapshots:
 
   '@bpmn-io/semver-compat@0.1.0':
     dependencies:
-      semver: 7.8.5
+      semver: 7.8.6
 
   '@bpmn-io/svg-to-image@1.0.1':
     dependencies:
@@ -2158,7 +2158,7 @@ snapshots:
 
   semver-compare@1.0.0: {}
 
-  semver@7.8.5: {}
+  semver@7.8.6: {}
 
   stackblur-canvas@2.7.0: {}
 
@@ -2224,7 +2224,7 @@ snapshots:
     dependencies:
       fast-json-patch: 3.1.1
       json-stringify-pretty-compact: 4.0.0
-      semver: 7.8.5
+      semver: 7.8.6
       tslib: 2.9.1
       vega: 6.4.2
       vega-interpreter: 2.3.2
