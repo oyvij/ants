@@ -4392,6 +4392,26 @@ class BrowserTest : AntsTest() {
     }
 
     @Test
+    fun `Review changes loads a repo's diff left out on load when it is opened, or when a Files link goes into it, and its lines take comments`() = browse {
+        val entry = byRepoReviewEntryOfApiCommitting("big.kt", (0..INLINE).joinToString("\n", postfix = "\n") { "val x$it = $it" })
+
+        page.navigate(url(entry))
+        val diff = page.locator("table.diff[data-file='repos/api/big.kt']")
+        assertThat(diff).hasCount(0)
+        page.click("[data-repo=api] .lazydiff a")
+        assertThat(diff).hasClass(Pattern.compile("hl")) // loaded and coloured
+        assertThat(page.locator("[data-repo=api] .lazydiff")).hasCount(0)
+        diff.locator("tr[data-side=new][data-line='3'] td").nth(1).click()
+        assertThat(page.locator("#line-comment [name=file]")).hasValue("repos/api/big.kt")
+        assertThat(page.locator("#line-comment [name=from]")).hasValue("3")
+
+        page.navigate(url(entry))
+        page.click(".files a[href='#f-api-1']") // the Files list stands beside the diffs on a desktop
+        assertThat(diff).isVisible()
+        assertEquals("#f-api-1", page.evaluate("location.hash"))
+    }
+
+    @Test
     fun `Review changes picks diff lines for a comment by clicking their numbers, and files it`() = browse {
         val entry = byRepoReviewEntryOfApiCommitting("hello.txt", "hi\nthere\nworld\n")
 
@@ -5064,7 +5084,7 @@ class BrowserTest : AntsTest() {
         assertThat(spine).containsText("Nothing changes")
         assertThat(spine).containsText("Greeting")
         assertThat(spine).containsText("Remainder")
-        assertThat(spine.locator("li a[href='#s1-1']")).isHidden()
+        assertThat(spine.locator("li a[href='?tab=story&story=1&step=1']")).isHidden()
         assertThat(page.locator("#stories")).isVisible()
         page.click("#stories .sover a")
         val step = page.locator(".step:not([hidden])")
@@ -5077,10 +5097,10 @@ class BrowserTest : AntsTest() {
         step.locator("[data-go='1']").press("Enter")
         assertThat(step.locator(".claim")).containsText("It names the world.")
         assertThat(active).hasText("⚠ World")
-        spine.locator("li a[href='#s1-1']").press("Enter")
+        spine.locator("li a[href='?tab=story&story=1&step=1']").press("Enter")
         assertThat(step.locator(".claim")).hasText("It greets.")
         assertThat(active).hasText("Hello")
-        spine.locator("li a[href='#s1-2']").click()
+        spine.locator("li a[href='?tab=story&story=1&step=2']").click()
         assertThat(active).hasText("⚠ World")
         page.click(".step:not([hidden]) [data-go='-1']")
         assertThat(step.locator(".claim")).hasText("It greets.")
@@ -5340,6 +5360,44 @@ class BrowserTest : AntsTest() {
         page.click("#tasks tr.click")
         page.waitForURL { "/notifications/" in it }
         assertThat(page.locator("#comment + .ed .cm-content")).isVisible() // markdown.js's editor, whose own test is above
+    }
+
+    @Test
+    fun `clicking an instance's chip in a multi-instance Task's drawer switches it to that instance live, and Send brings the user back to it`() = browse {
+        val claude = FakeClaude()
+        agentTask(claude, mapOf("plan" to """{"type":"object","properties":{"items":{"type":"array"}}}""", "draft" to null), extra = "agent-tasks: 3\n")
+        fun task(id: String, skill: String, more: String = "", inputs: String = "") = """<bpmn:serviceTask id="$id" name="${id.replaceFirstChar(Char::uppercase)}" operaton:type="external" operaton:topic="agent">""" +
+            """<bpmn:extensionElements><operaton:properties><operaton:property name="ants.agent" value="writer" /><operaton:property name="ants.skills" value="$skill" />""" +
+            """</operaton:properties>$inputs</bpmn:extensionElements>$more</bpmn:serviceTask>"""
+        val loop = """<bpmn:multiInstanceLoopCharacteristics operaton:collection="${'$'}{plan.output.items}" operaton:elementVariable="item" />"""
+        val init = """{"type":"system","subtype":"init","session_id":"${'$'}SESSION","apiKeySource":"none"}"""
+        val done = """{"type":"result","subtype":"success","is_error":false,"session_id":"${'$'}SESSION","structured_output":{"outcome":"done","summary":"Done.","output":{}}}"""
+        claude.session("plan", """{"type":"result","subtype":"success","is_error":false,"session_id":"${'$'}SESSION","structured_output":{"outcome":"done","summary":"Done.","output":{"items":["a","b","c"]}}}""")
+        for (n in 1..3) claude.session("draft", n, init, says("Wrote $n."), "wait more-$n", says("More from $n."), "read", done)
+        val (process, plane) = row("fanned", """<bpmn:startEvent id="start" />""", task("plan", "plan"), task("draft", "draft", loop, """<operaton:inputOutput><operaton:inputParameter name="item">${'$'}{item}</operaton:inputParameter></operaton:inputOutput>"""), """<bpmn:endEvent id="end" />""")
+        deploy(definitions("fanned", "Fanned", process, plane))
+        val run = http.post("/processes/fanned/runs", mapOf()).path
+        eventually { assertEquals(3, claude.launches("draft").size) }
+        val second = claude.launches("draft").indexOfFirst { """\"item\":\"b\"""" in it.stdin } + 1
+
+        page.navigate(url(run))
+        eventually { page.locator("#diagram .djs-element[data-element-id='draft']").click() }
+        val bar = page.locator("#drawer .instances")
+        assertThat(bar.locator("a")).hasCount(3)
+        assertThat(bar.locator("a[aria-current=page] b")).hasText("#1 a")
+        bar.getByText("#2 b").click()
+        assertThat(bar.locator("a[aria-current=page] b")).hasText("#2 b")
+        assertTrue(page.url().endsWith(run), "the drawer switched without leaving the Run page")
+        assertThat(page.locator("#drawer-output")).containsText("Wrote $second.")
+        claude.release("more-$second")
+        assertThat(page.locator("#drawer-output")).containsText("More from $second.")
+
+        page.locator("#drawer-message + .ed .cm-content").fill("Only for b.")
+        page.locator("#drawer-send button.primary").click()
+        page.waitForURL { it.endsWith("$run?drawer=draft&instance=draft-2") }
+        assertThat(page.locator("#drawer .instances a[aria-current=page] b")).hasText("#2 b")
+        eventually { assertTrue(claude.launches("draft")[second - 1].stdin.contains("Only for b.")) }
+        (1..3).filter { it != second }.forEach { claude.release("more-$it") }
     }
 
     @Test
