@@ -18,8 +18,8 @@ importers:
         specifier: 6.5.5
         version: 6.5.5
       camunda-bpmn-js:
-        specifier: 5.40.0
-        version: 5.40.0(bpmn-js-properties-panel@5.65.2(@bpmn-io/properties-panel@3.60.2)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.0.1(moddle@8.2.1)))(diagram-js@15.30.1))(moddle@8.2.1)(preact@10.29.8)
+        specifier: 5.41.0
+        version: 5.41.0(bpmn-js-properties-panel@5.65.2(@bpmn-io/properties-panel@3.62.0)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.1.0(moddle@8.2.1)))(diagram-js@15.30.1))(moddle@8.2.1)(preact@10.29.8)
       codemirror:
         specifier: 6.0.2
         version: 6.0.2
@@ -30,14 +30,14 @@ importers:
         specifier: 12.4.1
         version: 12.4.1
       vega:
-        specifier: 6.4.2
-        version: 6.4.2
+        specifier: 6.4.3
+        version: 6.4.3
       vega-embed:
         specifier: 7.5.0
-        version: 7.5.0(vega-lite@6.5.0(vega@6.4.2))(vega@6.4.2)
+        version: 7.5.0(vega-lite@6.5.0(vega@6.4.3))(vega@6.4.3)
       vega-lite:
         specifier: 6.5.0
-        version: 6.5.0(vega@6.4.2)
+        version: 6.5.0(vega@6.4.3)
 
 packages:
 
@@ -105,15 +105,15 @@ packages:
   '@bpmn-io/lezer-feelers@1.0.0':
     resolution: {integrity: sha512-P0znH2SY85O7RmOr/FgveFiTREet9DSCf3nH3J/StkI5i7Q384o+GEeTmv58n91FlUknS20KE3T8Yk5Qmab+hg==}
 
-  '@bpmn-io/lint-core@0.1.0':
-    resolution: {integrity: sha512-tJvPMmVH8Y8Cs6fFJ5957h9nJS+Vw1VsuMo4Un4MLnMWAKdRO8TS+H11pGDf9mWYUswd/+Ha7WoySCK3pdTUAQ==}
-    engines: {node: '>= 24'}
+  '@bpmn-io/lint-core@0.1.1':
+    resolution: {integrity: sha512-qmsXOFar+UJ9AkRe64PY8r5YFABUVm3HVwkZuvGkk/6vvf0Qt3wcMqyLVXR5VRcsztVTci3Umf2RC8eLL4lMJA==}
+    engines: {node: '>= 20'}
 
   '@bpmn-io/moddle-utils@0.3.0':
     resolution: {integrity: sha512-0kz2PKfjIH3XFtO9Koxh7jV8e1DWWs4rgp0IczhJgluoRHf9Jhq8zX1H3wGJu6+lpg1Rkzc6YW1ezKz+2K8wTg==}
 
-  '@bpmn-io/properties-panel@3.60.2':
-    resolution: {integrity: sha512-Wfrl4+OdC2rqpvOeZ2B99eX3ofiPuyWp+WohFNNAHF0AWe5e8elTjAdm1AFIXpOuZbX6JSJYeSChuZeQ1iBaPg==}
+  '@bpmn-io/properties-panel@3.62.0':
+    resolution: {integrity: sha512-NBCoilETUzesZcZ/G/EWR7OwqhAoid7bGHxsvG3zkvQ7Fjz9TlM8IK6Xt3I+6p19BMGBozy0YXGvdvcFEc+Dhw==}
 
   '@bpmn-io/semver-compat@0.1.0':
     resolution: {integrity: sha512-hIcW42Ku92MUioL6aknDbRoW1jK8ZEqIe8qZZ+d3cjitDO+PMEFFXj/sezJYIHMe8elu4CBz9qpjkV8WIVG9qw==}
@@ -167,8 +167,14 @@ packages:
   '@codemirror/autocomplete@6.20.3':
     resolution: {integrity: sha512-tlosUqb+3BbxCxZdu4tKeRghPFC+QM7q4X5YhKV2eCmPG+1r2F3f4AaSz5sCrFqUtX4Jh20VFTKecl16MgiV9g==}
 
+  '@codemirror/autocomplete@6.20.4':
+    resolution: {integrity: sha512-yF8RhOf2SXlg00+qtupzLhrglcas61boqaONiNcbPIebHCpJocpqTBA6dyrtUrQO47hqyTdeob/3XnYilT7TaQ==}
+
   '@codemirror/commands@6.11.1':
     resolution: {integrity: sha512-O/4hG3SC1YwcmQ0d2UVNDs+AsaNWd1iHVxbTeEBuqH+6bExAiPK3iS/BvpY6rZGURALv4ZD3sIgcCmRvw3ehBg==}
+
+  '@codemirror/commands@6.11.2':
+    resolution: {integrity: sha512-NbH6Q9lmcXvf9s5/mMJIwL2Hjl2NEdsN/dDlezGnaFOQgNZ59dT7ndKUf21/PIjJacD/Ti2Ifi4TsBkO6WHvsg==}
 
   '@codemirror/lang-css@6.3.1':
     resolution: {integrity: sha512-kr5fwBGiGtmz6l0LSJIbno9QrifNMUusivHbnA1H6Dmqy4HZFte3UAICix1VuKo0lMPKQr2rqB+0BkKi/S3Ejg==}
@@ -194,6 +200,9 @@ packages:
   '@codemirror/lint@6.9.7':
     resolution: {integrity: sha512-28/+iWLYxKxsvGYhSYL7zaCZqLz5+FFFDq9tVsvGv9kv8RY4fFAchJ5WX9M3YrrRlTIsECjsXPqeNgnSmNP2dg==}
 
+  '@codemirror/lint@6.9.8':
+    resolution: {integrity: sha512-qNvtcE73xUto/D1RvtgSRI4A1Hg8ekxlvtZpjHpdpisLBnhyu82EUEJMEgaxkjuQCA8vqnrylENWKOsEDCOHcw==}
+
   '@codemirror/search@6.7.2':
     resolution: {integrity: sha512-gUYkYhT2+n/+VGZ+8EzE5WFkYZUZYm1VOKDudIsNqh42uRVQJ0a6Yss9sdKT3MeOYfuL1N6AZA57oza0Oyr0LA==}
 
@@ -205,6 +214,9 @@ packages:
 
   '@codemirror/view@6.43.14':
     resolution: {integrity: sha512-hC45YnmJNR1rz42OF57BLoQNFMV12/13drnvibDsR2quNDmldcb4WvYVV81hFQg56i9lcqQMEDqilhX2QDcGQQ==}
+
+  '@codemirror/view@6.44.3':
+    resolution: {integrity: sha512-mPhbIjcKO7ZM87ewSWnpQzatJgteDP9MQ8SFUtn0rluXiCPPot18Cu1PNlcrg+Ckt0+1uO2L0/2HqTC0eboi+g==}
 
   '@iconify/types@2.0.0':
     resolution: {integrity: sha512-+wluvCrRhXrhyOmRDJ3q8mux9JkKy5SJ/v8ol2tu4FVjyYvtEzkc/3pK15ET6RKg4b4w4BmTk1+gsCUhf21Ykg==}
@@ -383,10 +395,10 @@ packages:
       bpmn-js: '>= 18.27.0'
       diagram-js: '>= 15.26.0'
 
-  bpmn-js-element-templates@2.41.0:
-    resolution: {integrity: sha512-gDcbeGgPZTSr8Rbb+ODfU3+Rst+lfLSHf0ijd601CF9lgOEjVMaHCLxq840cXb4MlA9ItKuHptTzZyeSSXVJuA==}
+  bpmn-js-element-templates@2.44.0:
+    resolution: {integrity: sha512-OCTRACcCj+n8aPh7HNIk2Sti7lPx4QJEYMYSbXkB5CjEfAOT07NQp1KOqcXRpwAvAzjGw4MTem1zOChwKnkrKA==}
     peerDependencies:
-      '@bpmn-io/properties-panel': '>= 3.58.0'
+      '@bpmn-io/properties-panel': ^3.62.0
       bpmn-js: '>= 11.5'
       bpmn-js-properties-panel: '>= 2'
       camunda-bpmn-js-behaviors: '>= 1.2.1'
@@ -419,9 +431,9 @@ packages:
   bpmnlint-utils@1.1.1:
     resolution: {integrity: sha512-Afdb77FmwNB3INyUfbzXW40yY+mc0qYU3SgDFeI4zTtduiVomOlfqoXiEaUIGI8Hyh7aVYpmf3O97P2w7x0DYQ==}
 
-  bpmnlint@12.0.0:
-    resolution: {integrity: sha512-0fcO1Lj6eKyMNssMk/BnfLLsuC+Qa2lNQHR1fdSbKzGwQrCW801ILi7EIMADkrz0Kigx/kV3FZCoiG8KsrjXFQ==}
-    engines: {node: '>= 24'}
+  bpmnlint@12.2.0:
+    resolution: {integrity: sha512-n0lVs72kFJpSKFP/0U1X+NYpRjK/TCUZ+Vu/KaOLVVQbQCR14EKlCaA9iMzUS/XGy/fNv4Ujp+Q73Rxxh3SeOw==}
+    engines: {node: '>= 20'}
     hasBin: true
 
   camunda-bpmn-js-behaviors@1.18.0:
@@ -431,8 +443,8 @@ packages:
       camunda-bpmn-moddle: '>= 7'
       zeebe-bpmn-moddle: '>= 0.18'
 
-  camunda-bpmn-js@5.40.0:
-    resolution: {integrity: sha512-VnpFd5ua0/mA7g7ly7cfMgCj3LvN4q7jggM5JpZ+cmbRHAWf1dGgKZAjd3ALu/XMfUkXqnhUFQvtgjFzrF4GaQ==}
+  camunda-bpmn-js@5.41.0:
+    resolution: {integrity: sha512-V5yBbqWVnA4+gvVSIDT7/WNEjY+9J7ZwruGpkm8XQvg6vK2O0K1jh+EemHEVXTYK25aObSs1ze7ZowMFT+9eKQ==}
     peerDependencies:
       bpmn-js-properties-panel: '>= 3.0.0'
 
@@ -707,8 +719,8 @@ packages:
   fast-json-patch@3.1.1:
     resolution: {integrity: sha512-vf6IHUX2SBcA+5/+4883dsIjpBTqmfBjmYiWK1savxQmFk4JfBMLa7ynTYOs1Rolp/T1betJxHiGD3g1Mn8lUQ==}
 
-  focus-trap@8.2.3:
-    resolution: {integrity: sha512-LTNHZwcFM7bSdU1cG1ExoaTEzoGmdjw+EzDotolZmLTCbm0ll2k6J3NL+WfqP14nGLxAp+XDJgwlT2DtNhcukA==}
+  focus-trap@8.2.6:
+    resolution: {integrity: sha512-4V7uTf/7Ax3ynfbey6K3o8NOfIz+go9atKNtFU+KCP5NWhyvn2M/Qk4HY+9kOi8NWujpglRGe0y6G3r/L5M/Pw==}
 
   get-caller-file@2.0.5:
     resolution: {integrity: sha512-DyFP3BM/3YHTQOCUL/w0OZHR0lpKeGrxotcHWcqNEdnltqFwXVfhEBQ94eIo34AfQpo0rGki4cyIiftY06h2Fg==}
@@ -903,8 +915,8 @@ packages:
     resolution: {integrity: sha512-qsjeeq5YjBZ5eMdFuUa4ZosMLxgr5RZ+F+Y1OrDhuOCEInRMA3x74XdBtggJcj9kOeInz0WE+LgCPDkZFlBYJw==}
     engines: {node: '>=12.0.0'}
 
-  tabbable@6.5.0:
-    resolution: {integrity: sha512-wieBHXygIm7OyQOu5hQlkk62/WyCFYGlWg7L6/ZCUZwx0o398Zkn4pVmMyfYhfMG8kGrj/Krt8eIk6UKC6VzwA==}
+  tabbable@6.5.3:
+    resolution: {integrity: sha512-j4SIctxVKG30ZFqT+NETm1f6NS5fiE6WGCXvwvwnUTKB1GptoRzY1oHbBroG2B7aAalbCOVwXZouUXqgbwnEAQ==}
 
   tiny-glob@0.2.9:
     resolution: {integrity: sha512-g/55ssRPUjShh+xkfx9UPDXqhckHEsHr4Vd9zX55oSdGZc/MD0m3sferOkwWtp98bv+kcVfEHtRJgBVJzelrzg==}
@@ -938,11 +950,11 @@ packages:
   vega-canvas@2.0.0:
     resolution: {integrity: sha512-9x+4TTw/USYST5nx4yN272sy9WcqSRjAR0tkQYZJ4cQIeon7uVsnohvoPQK1JZu7K1QXGUqzj08z0u/UegBVMA==}
 
-  vega-crossfilter@5.1.3:
-    resolution: {integrity: sha512-goGulwrrbmv9mY4Za8HQiiFk7WV1OTyrSVZzrMR0Keeiyzh9cnkxRGF1W2fAhMNA3HSaRaBoxWHGr7H9fvovuQ==}
+  vega-crossfilter@5.1.5:
+    resolution: {integrity: sha512-yDsOx02sjBnfO0Os4QDtkQ9E2YDACkR8CM8yqURM2KfoPoDUKjdifsmr66HNddyBpX5Anc8Wl/7ULH0tFLdsrw==}
 
-  vega-dataflow@6.1.3:
-    resolution: {integrity: sha512-ac51FLdYT8XAcDaHt3bQtVAR3UFdKfPMQBhjvBMXp69mdeq2ERfM1u9CUyDQAVZJylkIbWEwDnsp72tIwenPUA==}
+  vega-dataflow@6.1.5:
+    resolution: {integrity: sha512-kpP5v86NYuglpYVBBUwkvumUBCRrgz95Zuju2WSpVlYXDarLkrJYeoW+BAv/buhDkSqva7WEvLQuAeJexn/Ytg==}
 
   vega-embed@7.5.0:
     resolution: {integrity: sha512-yMWESpohQ/l9UIRtjZSC73pMjQfaxJSxBc77TFfvWU5ppczdqclyidWK0+hM62uaY+hx4x8TDgFJbwG+MbyGUQ==}
@@ -950,8 +962,8 @@ packages:
       vega: '*'
       vega-lite: '*'
 
-  vega-encode@5.2.2:
-    resolution: {integrity: sha512-YmriG349VjJsIxXE1gkxHj6fPF87T2t/fYmAUUlGzTGarSy3KF93t8Fqc6EPupsgnCDEhe3+0NsSWTVxiOJ1Ow==}
+  vega-encode@5.2.3:
+    resolution: {integrity: sha512-gueRFGjnzO7z1OAx1VU3EXyHapRzsG4KPY8z3cUg/A7LSwYw2F1O4wP/350JD6HNJAalNN2SdRLy7p7xjIAYWA==}
 
   vega-event-selector@4.0.0:
     resolution: {integrity: sha512-CcWF4m4KL/al1Oa5qSzZ5R776q8lRxCj3IafCHs5xipoEHrkgu1BWa7F/IH5HrDNXeIDnqOpSV1pFsAWRak4gQ==}
@@ -959,26 +971,29 @@ packages:
   vega-expression@6.2.2:
     resolution: {integrity: sha512-9yTpQBYDnl4yC27iGbUxDUnRAeO+la/lfzA5WSALB0INvA2A2NVxIorBakfqIkO7nwKM9bT3rmNRfj8Z3hjb7g==}
 
-  vega-force@5.1.3:
-    resolution: {integrity: sha512-njBlnPeeMY0uz1Fbdqa5jnOsSUrUo2s3z/Eb4qo486hhrwNtNpmeCsN+4PBasoblf/4pOpbvKULzolZmG+R7QA==}
+  vega-expression@6.2.3:
+    resolution: {integrity: sha512-rWQpU/Bhm/kcEAxH0/Opq3E0OMmXfkHpzwjpAnUhy4nn13gbTyuZ2AO/CQenRBIIcflsW7GMfM4jYaQUq1fc5A==}
 
-  vega-format@2.1.3:
-    resolution: {integrity: sha512-VK0yh3BtK5MUoG7aAXuwb678r2wDdykAUFIKHd9MWvXNo857UqNzZfYixfyXi8xXBK2AV38R4IiQmNKUrXBMUA==}
+  vega-force@5.1.4:
+    resolution: {integrity: sha512-OTp/6wGZouMWfTS/3LJBnX82tTnEY/5uesS3GrjaOL81Ab2CvcdOKHGCayYjmeKReEBETie+cTD7Hg2sqgJWIQ==}
 
-  vega-functions@6.2.2:
-    resolution: {integrity: sha512-PaiDvSDhpGm3MkMFJC7dS6piepQsPM7L9PVCpv8tSrFjT/CyOb6IVVJ224jzKB7V+JTlcWVD73BMQ+WRWTFTPw==}
+  vega-format@2.1.4:
+    resolution: {integrity: sha512-7+/4PytBixxOvQ9Y4w9KTDd7WEoDK8L6ee38bCUXfyJLqrUOAMONurucUrs68Z3luSeA8YgCdNZ06uGmsy50sA==}
 
-  vega-geo@5.1.3:
-    resolution: {integrity: sha512-UfTVPV+O+7elFyUsw8FLjiDOJkF0VZanC5tHLaSSue5h+xLzG6SDKQ7xEBIQSaTBE8nLSBtHm45Qve0SFjILVQ==}
+  vega-functions@6.2.3:
+    resolution: {integrity: sha512-077NbbDTmkOMZFEz2T7s1YgM/7pHPGq8T40nrEWAuzzI70eLVVowyOODfvDBV7wMlWIpgfVUDEDkxKt6SXWA8w==}
 
-  vega-hierarchy@5.1.3:
-    resolution: {integrity: sha512-bDWDNGuUA4WcOD5CMh9Mahs3CwKxSU3W1XAnDGCpAwfJVoWp7vlVMt1paoTczPFTXtXGxIa3vJu94xWGmI3/og==}
+  vega-geo@5.1.4:
+    resolution: {integrity: sha512-lP4nI2Y6KDgZB9Yjys9P7OvIWdNKD+HMUcJSKwpsVrqhMDEzZs+aty3I2Zeiu14FA+R1jM5FQRl+/9EDJvQJ5Q==}
+
+  vega-hierarchy@5.1.4:
+    resolution: {integrity: sha512-i+FIgCpeLUoY3TqFDjIJW6qF1GwgAM5SuAUGp6G5myGRfv8xJ+bIfK5aHRXM1g6d2LkwqQHH6WBXbFn9KgzyhQ==}
 
   vega-interpreter@2.3.2:
     resolution: {integrity: sha512-JDAoi3taFcCDLujZG84TNNUXdkAZ5WsSHssx8lWVYaxb9Slsjk7v7PtRIYXpSlUwLaKGRBqoJ9KDs36Z0eMEIw==}
 
-  vega-label@2.1.3:
-    resolution: {integrity: sha512-UcaGgrVr2Gb0sUj4j3L5tZuL6GOn7tyauYsfXsS0hURoIbHCfQI4SnRq89vl5ub5DL1SEWaJTKag4GdAm1hcGw==}
+  vega-label@2.1.5:
+    resolution: {integrity: sha512-LIVHtao8QlcKnMqpxl4F6GswDsITBVyIekT8GbWqi+7GFWX8niDVa+3po8kmlOyUGHFfmeCfftqajCDiG+WwSg==}
 
   vega-lite@6.5.0:
     resolution: {integrity: sha512-fMXF6s0MrIg0UTWnLIfeFtgSLzVhyzSKobzGrh5rhS+mL6FOYFG3m7ouJ4U23gj65EK+gl9FIIT5w7wLNaAzkA==}
@@ -987,35 +1002,35 @@ packages:
     peerDependencies:
       vega: ^6.4.0
 
-  vega-loader@5.1.3:
-    resolution: {integrity: sha512-gJGoI262B5EEUGRFRY2mH+SJbVc+b4MTQfASNYpyIBqGxHqmjvNQqTyB+7bjReRYJjExjXL/MnKJmJHL6dAOwA==}
+  vega-loader@5.1.4:
+    resolution: {integrity: sha512-crMYD6E+T15K99hfaGsOxqOwNk0jWXECcSUMlbuMEn5+/hIzxu26ONa7HgTU3nwhzdvGnlZUnss83LOhHxk3iw==}
 
-  vega-parser@7.1.3:
-    resolution: {integrity: sha512-bT0pmzPF79ECFilKotgo92OUi25MGGgrEj9M0piiIpJZXQwcF2xsCf+5YRND1R0zd4zodNpqpJtIw0sl6TaqMg==}
+  vega-parser@7.1.4:
+    resolution: {integrity: sha512-Ll7GPBvmM8udTl8i5xoQ6ZiuLO9eUzef730zGczknsDkYP6CRTb8YfRzLvSBhEp/YCDJ7ANFOQUYOVWJ/tN3Og==}
 
-  vega-projection@2.1.3:
-    resolution: {integrity: sha512-IYGBnT+8a3ZH2bOM48c2qSZAnuPyyYTua/kMeXjwxFKI1/BjzlchQ9QCKxGeBqJGdG2pp9YMW2oS/F1dw/IQXw==}
+  vega-projection@2.1.4:
+    resolution: {integrity: sha512-5vQvVbwxW4LK3g4inwiSPcJyy3ZObLMrXmu8VtMe0GtY4o0UWER+I7ig7/nKvgeredClN6rMDwwMaDJ/6rdeOA==}
 
-  vega-regression@2.1.3:
-    resolution: {integrity: sha512-qssCjc6KEV8pUQEEliZSTRv4cuhl5D2MgyfbKnIYbJM7B/lW/vubCPBr8oGzxVEGJd3D5kxEtXJORPipawdVEA==}
+  vega-regression@2.1.5:
+    resolution: {integrity: sha512-4PwlFwKJ8BGEdLtjpC2WR5m5pWDMV52R3wHAu/awHvCrNPUOHZ0Npx2AvfhV95Su9oXjW1ceZ3M1WK+SAHKD2Q==}
 
-  vega-runtime@7.1.3:
-    resolution: {integrity: sha512-27id9NGfnGh0u/NpQMagAmS5wDa7ELKDv1SYysiJp05HOYPuLD9XT3NSblPjZhDhyk1eApzWJAoegUoosJJtkA==}
+  vega-runtime@7.1.4:
+    resolution: {integrity: sha512-5e8h45WcIGee4/aAWx9T0oYFklIlNT8/RvoARncLFfIiz2b+OXTPMITk53+5spscVoecWoHgVAZt/iB5Tjyw/A==}
 
-  vega-scale@8.1.3:
-    resolution: {integrity: sha512-6Tx/1XMz2EtjOZm2zEONqJfYGfUWwSauhEyMCH5XWpnqoGjHQfDzDCFtBUFDs/6N+nNi3ldxCshraMiC4XCXLg==}
+  vega-scale@8.1.4:
+    resolution: {integrity: sha512-ebvfTXALhI+nrdFGVHFyE/lHMoFVFd89rVtkXaJf2ybbfWf2NaHWdDpRxwjQ9iNVNeBZvo6Ef7L0s7Wtds0/qA==}
 
-  vega-scenegraph@5.3.0:
-    resolution: {integrity: sha512-sJbrDxGhyw8KFgC8NIEPBsZBZaOHAO4YtFcjw71bqIwVy6kIHlzc5I+buvJkEcBKkSTbsIdKRT1jUOHPDbBEKw==}
+  vega-scenegraph@5.3.2:
+    resolution: {integrity: sha512-6wl6vVC/fao4I3256egcyMpNT0gEvd5Op010Uf22yErQVd43y4Y3suY97sFkJQI9vQHXHQ/njcn+mXHLP/Tkiw==}
 
   vega-schema-url-parser@3.0.2:
     resolution: {integrity: sha512-xAnR7KAvNPYewI3O0l5QGdT8Tv0+GCZQjqfP39cW/hbe/b3aYMAQ39vm8O2wfXUHzm04xTe7nolcsx8WQNVLRQ==}
 
-  vega-selections@6.1.5:
-    resolution: {integrity: sha512-evYoCV1wuE0kuiDrKH2dVVweMUuz0pNN7rYTYKBSNDqa7TBjDU4+tbWFm/CgowoaAqjC6Omd+jEZz9lwpgeE3w==}
+  vega-selections@6.1.6:
+    resolution: {integrity: sha512-s2xndJFW4KC+4p1TiE+QtxQyd4B8R5DtUIB0kUFBlyfTbPOCh8h9YMcxb/0s+ROhOakOC5BIXmnJCb2Trr9ntw==}
 
-  vega-statistics@2.0.0:
-    resolution: {integrity: sha512-dGPfDXnBlgXbZF3oxtkb8JfeRXd5TYHx25Z/tIoaa9jWua4Vf/AoW2wwh8J1qmMy8J03/29aowkp1yk4DOPazQ==}
+  vega-statistics@2.0.1:
+    resolution: {integrity: sha512-IMekdTziGYHVwSMb8YAp0bjtBAxe5LhVvOPh0ph+sdLLLrriMXhQHXk8lHg1jsTInmgRZnHFInjdm7XpdYag/Q==}
 
   vega-themes@3.0.0:
     resolution: {integrity: sha512-1iFiI3BNmW9FrsLnDLx0ZKEddsCitRY3XmUAwp6qmp+p+IXyJYc9pfjlVj9E6KXBPfm4cQyU++s0smKNiWzO4g==}
@@ -1023,35 +1038,38 @@ packages:
       vega: '*'
       vega-lite: '*'
 
-  vega-time@3.3.0:
-    resolution: {integrity: sha512-bm9uMPrGIPQ52jD3Ltr6gUspogDtO0G8pEzLKvLySX84reeShHTH6jOd9YXwISNfuS4LT+cmPr9Ct6TMgvPMOA==}
+  vega-time@3.3.2:
+    resolution: {integrity: sha512-rAOzx91ASwCXHjRFCrzsg4bVf7gAZ9uyUkGLgcNnj0172cjuJyCNjokf2krE+25bR5v8m0tfYmTQvMKRnaGmaw==}
 
   vega-tooltip@1.1.1:
     resolution: {integrity: sha512-slc09Cd+r4RECeHfIsoSTXUfCIJdX6rL0KtJz+fxgejdTAUQJ/eCGZIL83lWTpaY6kWH6ggs9vkK9YaYJWkyhQ==}
 
-  vega-transforms@5.2.2:
-    resolution: {integrity: sha512-0vlu/36sBbHKw4dN/7BKCUPOzXc2oYObRxGMcROFLk+BwfjE/cqtfuXbLHzOinXtfLOhblmT0Agx+BSYXN8k/Q==}
+  vega-transforms@5.2.4:
+    resolution: {integrity: sha512-k9ggw3XVrQe7AKyyt5FQbhsidrva6kDp1S9EqJCSvmM7pOZWaA5EZvmc3enRCBD89y2OZe1X7axXEu6Xmera3g==}
 
-  vega-typings@2.3.0:
-    resolution: {integrity: sha512-CLS2Rd9MUlw1GLzXfNIrs6ubD0gMq/7AtaBUfhlmpAXjxnb15fZ3pJ9cOMmqu5lxdxHYr8eqSNoiIGgpJsiFMQ==}
+  vega-typings@2.3.2:
+    resolution: {integrity: sha512-QXicLXENJqOum/gx+fZgSzV9bNQNevPQtDHbi7xHZ5RYlNLbvxkL9mGymvCjDdImCvn3Zq6tYo2l0x0vA3Q7cg==}
 
   vega-util@2.1.3:
     resolution: {integrity: sha512-Znj01Gj5XVUw/U7QvwjMhl+XCGs09UF5KDyMXZz9NtjhoKP04anWjcbA7hqoVH+eEigO92KlTi+Yai6Roo1n0A==}
 
-  vega-view-transforms@5.2.2:
-    resolution: {integrity: sha512-Zsfqy0AzCStVSEoS2lf416heWQp0lQpg9LxJhqLJVZLpTh9UzcTdxP5hMwN1StrB2gWCk7TEfBgJC9FBBzxiZA==}
+  vega-util@2.1.4:
+    resolution: {integrity: sha512-1sbbKeM1gq1o12VbHSLzgQ9VubQgYoWHX5RfhLop2d7vkqhLI3ddVNofK6vudmZHKGM3fMjpjw21URNg93VNvw==}
 
-  vega-view@6.2.0:
-    resolution: {integrity: sha512-e07jIm9BbLAnmSPCusxCNYstflMXE8qpQUKqfCmCcoRoE6TFnfGbjLLDsxeVpQtOnCj7PglxQw3Fx9/J4IEVaQ==}
+  vega-view-transforms@5.2.3:
+    resolution: {integrity: sha512-dHgV9Fn2kN9T6UCVrJa3v0d4cFO7DcNXi249IqdV58AZJ8WewbuGQd/I3TDvz7GfkYdVl0SN8PaoLTFCeASOaQ==}
 
-  vega-voronoi@5.1.3:
-    resolution: {integrity: sha512-1EYf2KFE/otZmjyQSw2xisnT6QDXouyofHBI9o9C1zOfNM284+wmJ0qbvL46wX9jEauH+RKG5qnx0eDWQHVjYw==}
+  vega-view@6.2.2:
+    resolution: {integrity: sha512-rjsWZbNtINseCKu9LjbnznmS44azVDxSW6UoEK6/td2B8oD9B7UzvTwze6D6sueyBQ1Hg47xzSJRW0lc/THE7A==}
 
-  vega-wordcloud@5.1.3:
-    resolution: {integrity: sha512-DxghqU1U9VPSKWmvatyQiDNShz1XfKv/XnIGlRWYdfTMnZvD3Y46mdrxPBhqFMF6TQKjZKyeqz5GtukA/RaH5Q==}
+  vega-voronoi@5.1.4:
+    resolution: {integrity: sha512-cizJtV0Z0xx5tsdHcH46D4PZXN/Qo37MVWi3Yj7Iew1C6TXSj8NIGmi03v6NYw7vuFk/OGMOF79Ds92SL6GVqQ==}
 
-  vega@6.4.2:
-    resolution: {integrity: sha512-gbjB2fIVfPcuUWR642Gc8aN4wltIxOno2wVTN9/6VBm8bwOerAzl+a6C3SNA7OW5H73zl/5G3WrUfpg5+iUWpA==}
+  vega-wordcloud@5.1.4:
+    resolution: {integrity: sha512-dI3WhTzsghGkFCdYwhcGwxNoLn7bvLrohDcX41J6kQjuh9id24tOMlMVrb/3atzZT5yL9/r75qeXh1u/8LYcZA==}
+
+  vega@6.4.3:
+    resolution: {integrity: sha512-FxtKA/Xc4WCwxvUiynrfNirPNwgc4idhpbO/VvlNHnznExIZlNw10dx/2CIikB9jX5QEbZr0mUOr10Y7T5L1fw==}
 
   w3c-keyname@2.2.8:
     resolution: {integrity: sha512-dpojBhNsCNN7T82Tm7k26A6G9ML3NkhDsnw9n/eoxSRlVBB4CEtIQ/KTCLI2Fwf3ataSXRhYFkQi3SlnFwPvPQ==}
@@ -1072,8 +1090,8 @@ packages:
     resolution: {integrity: sha512-9OpKOLeaoNFecEp7P6iYbzze/5CqWoH7N3SMs/6y1XF4nMvFMspEGZzJ6uFi9MmQwXhyzqYoSEKO3tvA3Z/o2w==}
     engines: {node: ^20.19.0 || ^22.12.0 || >=23}
 
-  zeebe-bpmn-moddle@2.0.1:
-    resolution: {integrity: sha512-iriptRht4KP5C5SqUR+lQkf9JWBRDN9MYNVxqm9n99qTKR/6yaTfu44cNVuvp3z07Qh42vGlwjWNm9CGeZJFDw==}
+  zeebe-bpmn-moddle@2.1.0:
+    resolution: {integrity: sha512-U9gH7HJI1oji53f5oDWTS5V06KWB+4qhuXHsncJw+jgns7hH6UnsnnIr0fiP8IxYzdJDJiN2Xjp20fzherC9ew==}
     peerDependencies:
       moddle: '>=8.2.0'
 
@@ -1086,11 +1104,11 @@ snapshots:
 
   '@bpmn-io/align-to-origin@0.7.0': {}
 
-  '@bpmn-io/cm-theme@0.2.2(@codemirror/state@6.7.6)(@codemirror/view@6.43.14)':
+  '@bpmn-io/cm-theme@0.2.2(@codemirror/state@6.7.6)(@codemirror/view@6.44.3)':
     dependencies:
       '@codemirror/language': 6.13.1
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.43.14
+      '@codemirror/view': 6.44.3
       '@lezer/highlight': 1.2.5
 
   '@bpmn-io/diagram-js-ui@0.2.4':
@@ -1131,17 +1149,17 @@ snapshots:
 
   '@bpmn-io/feel-editor@2.8.1':
     dependencies:
-      '@bpmn-io/cm-theme': 0.2.2(@codemirror/state@6.7.6)(@codemirror/view@6.43.14)
+      '@bpmn-io/cm-theme': 0.2.2(@codemirror/state@6.7.6)(@codemirror/view@6.44.3)
       '@bpmn-io/feel-lint': 3.2.0
       '@bpmn-io/lang-feel': 4.0.2
       '@bpmn-io/semver-compat': 0.1.0
       '@camunda/feel-builtins': 1.4.1
-      '@codemirror/autocomplete': 6.20.3
-      '@codemirror/commands': 6.11.1
+      '@codemirror/autocomplete': 6.20.4
+      '@codemirror/commands': 6.11.2
       '@codemirror/language': 6.13.1
-      '@codemirror/lint': 6.9.7
+      '@codemirror/lint': 6.9.8
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.43.14
+      '@codemirror/view': 6.44.3
       '@lezer/highlight': 1.2.5
       min-dom: 5.3.0
       mitt: 3.0.1
@@ -1155,15 +1173,15 @@ snapshots:
 
   '@bpmn-io/feelers-editor@1.2.0':
     dependencies:
-      '@bpmn-io/cm-theme': 0.2.2(@codemirror/state@6.7.6)(@codemirror/view@6.43.14)
+      '@bpmn-io/cm-theme': 0.2.2(@codemirror/state@6.7.6)(@codemirror/view@6.44.3)
       '@bpmn-io/feelers-lint': 1.0.0
       '@bpmn-io/lang-feelers': 1.0.0
-      '@codemirror/autocomplete': 6.20.3
-      '@codemirror/commands': 6.11.1
+      '@codemirror/autocomplete': 6.20.4
+      '@codemirror/commands': 6.11.2
       '@codemirror/language': 6.13.1
-      '@codemirror/lint': 6.9.7
+      '@codemirror/lint': 6.9.8
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.43.14
+      '@codemirror/view': 6.44.3
       '@lezer/common': 1.5.3
       '@lezer/html': 1.3.13
       '@lezer/markdown': 1.8.0
@@ -1174,12 +1192,12 @@ snapshots:
     dependencies:
       '@bpmn-io/feel-lint': 3.2.0
       '@codemirror/language': 6.13.1
-      '@codemirror/lint': 6.9.7
+      '@codemirror/lint': 6.9.8
 
   '@bpmn-io/lang-feel@4.0.2':
     dependencies:
       '@bpmn-io/lezer-feel': 3.0.1
-      '@codemirror/autocomplete': 6.20.3
+      '@codemirror/autocomplete': 6.20.4
       '@codemirror/language': 6.13.1
       '@lezer/common': 1.5.3
 
@@ -1202,7 +1220,7 @@ snapshots:
       '@lezer/highlight': 1.2.5
       '@lezer/lr': 1.4.11
 
-  '@bpmn-io/lint-core@0.1.0':
+  '@bpmn-io/lint-core@0.1.1':
     dependencies:
       '@bpmn-io/moddle-utils': 0.3.0
       ansi-colors: 4.1.3
@@ -1217,19 +1235,19 @@ snapshots:
     dependencies:
       min-dash: 5.1.0
 
-  '@bpmn-io/properties-panel@3.60.2':
+  '@bpmn-io/properties-panel@3.62.0':
     dependencies:
       '@bpmn-io/feel-editor': 2.8.1
       '@bpmn-io/feelers-editor': 1.2.0
-      '@codemirror/autocomplete': 6.20.3
-      '@codemirror/commands': 6.11.1
+      '@codemirror/autocomplete': 6.20.4
+      '@codemirror/commands': 6.11.2
       '@codemirror/lang-json': 6.0.2
       '@codemirror/language': 6.13.1
-      '@codemirror/lint': 6.9.7
+      '@codemirror/lint': 6.9.8
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.43.14
+      '@codemirror/view': 6.44.3
       classnames: 2.5.1
-      focus-trap: 8.2.3
+      focus-trap: 8.2.6
       min-dash: 5.1.0
       min-dom: 5.3.0
 
@@ -1255,12 +1273,12 @@ snapshots:
 
   '@camunda/element-templates-json-schema@0.22.1': {}
 
-  '@camunda/example-data-properties-provider@1.5.2(@bpmn-io/properties-panel@3.60.2)(@bpmn-io/variable-resolver@3.4.0(bpmn-js@18.33.1))(bpmn-js-properties-panel@5.65.2(@bpmn-io/properties-panel@3.60.2)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.0.1(moddle@8.2.1)))(diagram-js@15.30.1))(bpmn-js@18.33.1)':
+  '@camunda/example-data-properties-provider@1.5.2(@bpmn-io/properties-panel@3.62.0)(@bpmn-io/variable-resolver@3.4.0(bpmn-js@18.33.1))(bpmn-js-properties-panel@5.65.2(@bpmn-io/properties-panel@3.62.0)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.1.0(moddle@8.2.1)))(diagram-js@15.30.1))(bpmn-js@18.33.1)':
     dependencies:
-      '@bpmn-io/properties-panel': 3.60.2
+      '@bpmn-io/properties-panel': 3.62.0
       '@bpmn-io/variable-resolver': 3.4.0(bpmn-js@18.33.1)
       bpmn-js: 18.33.1
-      bpmn-js-properties-panel: 5.65.2(@bpmn-io/properties-panel@3.60.2)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.0.1(moddle@8.2.1)))(diagram-js@15.30.1)
+      bpmn-js-properties-panel: 5.65.2(@bpmn-io/properties-panel@3.62.0)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.1.0(moddle@8.2.1)))(diagram-js@15.30.1)
       htm: 3.1.1
       min-dash: 5.1.0
 
@@ -1292,11 +1310,25 @@ snapshots:
       '@codemirror/view': 6.43.14
       '@lezer/common': 1.5.3
 
+  '@codemirror/autocomplete@6.20.4':
+    dependencies:
+      '@codemirror/language': 6.13.1
+      '@codemirror/state': 6.7.6
+      '@codemirror/view': 6.44.3
+      '@lezer/common': 1.5.3
+
   '@codemirror/commands@6.11.1':
     dependencies:
       '@codemirror/language': 6.13.1
       '@codemirror/state': 6.7.6
       '@codemirror/view': 6.43.14
+      '@lezer/common': 1.5.3
+
+  '@codemirror/commands@6.11.2':
+    dependencies:
+      '@codemirror/language': 6.13.1
+      '@codemirror/state': 6.7.6
+      '@codemirror/view': 6.44.3
       '@lezer/common': 1.5.3
 
   '@codemirror/lang-css@6.3.1':
@@ -1364,6 +1396,12 @@ snapshots:
       '@codemirror/view': 6.43.14
       crelt: 1.0.7
 
+  '@codemirror/lint@6.9.8':
+    dependencies:
+      '@codemirror/state': 6.7.6
+      '@codemirror/view': 6.44.3
+      crelt: 1.0.7
+
   '@codemirror/search@6.7.2':
     dependencies:
       '@codemirror/state': 6.7.6
@@ -1377,6 +1415,13 @@ snapshots:
   '@codemirror/streamparser@6.0.0': {}
 
   '@codemirror/view@6.43.14':
+    dependencies:
+      '@codemirror/state': 6.7.6
+      crelt: 1.0.7
+      style-mod: 4.1.4
+      w3c-keyname: 2.2.8
+
+  '@codemirror/view@6.44.3':
     dependencies:
       '@codemirror/state': 6.7.6
       crelt: 1.0.7
@@ -1589,17 +1634,17 @@ snapshots:
       bpmn-js: 18.33.1
       diagram-js: 15.30.1
 
-  bpmn-js-element-templates@2.41.0(@bpmn-io/properties-panel@3.60.2)(bpmn-js-properties-panel@5.65.2(@bpmn-io/properties-panel@3.60.2)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.0.1(moddle@8.2.1)))(diagram-js@15.30.1))(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.0.1(moddle@8.2.1)))(diagram-js@15.30.1)(preact@10.29.8):
+  bpmn-js-element-templates@2.44.0(@bpmn-io/properties-panel@3.62.0)(bpmn-js-properties-panel@5.65.2(@bpmn-io/properties-panel@3.62.0)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.1.0(moddle@8.2.1)))(diagram-js@15.30.1))(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.1.0(moddle@8.2.1)))(diagram-js@15.30.1)(preact@10.29.8):
     dependencies:
       '@bpmn-io/element-templates-validator': 2.27.0
       '@bpmn-io/extract-process-variables': 2.2.1
       '@bpmn-io/moddle-utils': 0.3.0
-      '@bpmn-io/properties-panel': 3.60.2
+      '@bpmn-io/properties-panel': 3.62.0
       '@bpmn-io/semver-compat': 0.1.0
       bpmn-js: 18.33.1
-      bpmn-js-properties-panel: 5.65.2(@bpmn-io/properties-panel@3.60.2)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.0.1(moddle@8.2.1)))(diagram-js@15.30.1)
-      bpmnlint: 12.0.0
-      camunda-bpmn-js-behaviors: 1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.0.1(moddle@8.2.1))
+      bpmn-js-properties-panel: 5.65.2(@bpmn-io/properties-panel@3.62.0)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.1.0(moddle@8.2.1)))(diagram-js@15.30.1)
+      bpmnlint: 12.2.0
+      camunda-bpmn-js-behaviors: 1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.1.0(moddle@8.2.1))
       classnames: 2.5.1
       diagram-js: 15.30.1
       ids: 3.0.2
@@ -1620,13 +1665,13 @@ snapshots:
       bpmn-js: 18.33.1
       min-dash: 5.1.0
 
-  bpmn-js-properties-panel@5.65.2(@bpmn-io/properties-panel@3.60.2)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.0.1(moddle@8.2.1)))(diagram-js@15.30.1):
+  bpmn-js-properties-panel@5.65.2(@bpmn-io/properties-panel@3.62.0)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.1.0(moddle@8.2.1)))(diagram-js@15.30.1):
     dependencies:
       '@bpmn-io/extract-process-variables': 2.2.1
-      '@bpmn-io/properties-panel': 3.60.2
+      '@bpmn-io/properties-panel': 3.62.0
       array-move: 4.0.0
       bpmn-js: 18.33.1
-      camunda-bpmn-js-behaviors: 1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.0.1(moddle@8.2.1))
+      camunda-bpmn-js-behaviors: 1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.1.0(moddle@8.2.1))
       diagram-js: 15.30.1
       ids: 3.0.2
       min-dash: 5.1.0
@@ -1653,38 +1698,38 @@ snapshots:
 
   bpmnlint-utils@1.1.1: {}
 
-  bpmnlint@12.0.0:
+  bpmnlint@12.2.0:
     dependencies:
-      '@bpmn-io/lint-core': 0.1.0
+      '@bpmn-io/lint-core': 0.1.1
       bpmn-moddle: 10.3.1
       bpmnlint-utils: 1.1.1
       min-dash: 5.1.0
 
-  camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.0.1(moddle@8.2.1)):
+  camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.1.0(moddle@8.2.1)):
     dependencies:
       bpmn-js: 18.33.1
       camunda-bpmn-moddle: 8.0.2
       ids: 3.0.2
       min-dash: 5.1.0
-      zeebe-bpmn-moddle: 2.0.1(moddle@8.2.1)
+      zeebe-bpmn-moddle: 2.1.0(moddle@8.2.1)
 
-  camunda-bpmn-js@5.40.0(bpmn-js-properties-panel@5.65.2(@bpmn-io/properties-panel@3.60.2)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.0.1(moddle@8.2.1)))(diagram-js@15.30.1))(moddle@8.2.1)(preact@10.29.8):
+  camunda-bpmn-js@5.41.0(bpmn-js-properties-panel@5.65.2(@bpmn-io/properties-panel@3.62.0)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.1.0(moddle@8.2.1)))(diagram-js@15.30.1))(moddle@8.2.1)(preact@10.29.8):
     dependencies:
       '@bpmn-io/align-to-origin': 0.7.0
       '@bpmn-io/element-template-chooser': 3.0.0(bpmn-js@18.33.1)(diagram-js@15.30.1)
       '@bpmn-io/element-template-icon-renderer': 1.0.1(bpmn-js@18.33.1)(diagram-js@15.30.1)
-      '@bpmn-io/properties-panel': 3.60.2
+      '@bpmn-io/properties-panel': 3.62.0
       '@bpmn-io/variable-resolver': 3.4.0(bpmn-js@18.33.1)
-      '@camunda/example-data-properties-provider': 1.5.2(@bpmn-io/properties-panel@3.60.2)(@bpmn-io/variable-resolver@3.4.0(bpmn-js@18.33.1))(bpmn-js-properties-panel@5.65.2(@bpmn-io/properties-panel@3.60.2)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.0.1(moddle@8.2.1)))(diagram-js@15.30.1))(bpmn-js@18.33.1)
+      '@camunda/example-data-properties-provider': 1.5.2(@bpmn-io/properties-panel@3.62.0)(@bpmn-io/variable-resolver@3.4.0(bpmn-js@18.33.1))(bpmn-js-properties-panel@5.65.2(@bpmn-io/properties-panel@3.62.0)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.1.0(moddle@8.2.1)))(diagram-js@15.30.1))(bpmn-js@18.33.1)
       bpmn-js: 18.33.1
       bpmn-js-color-picker: 0.7.2(bpmn-js@18.33.1)
       bpmn-js-copy-as-image: 0.4.1(bpmn-js@18.33.1)
       bpmn-js-create-append-anything: 2.2.0(bpmn-js@18.33.1)(diagram-js@15.30.1)
-      bpmn-js-element-templates: 2.41.0(@bpmn-io/properties-panel@3.60.2)(bpmn-js-properties-panel@5.65.2(@bpmn-io/properties-panel@3.60.2)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.0.1(moddle@8.2.1)))(diagram-js@15.30.1))(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.0.1(moddle@8.2.1)))(diagram-js@15.30.1)(preact@10.29.8)
+      bpmn-js-element-templates: 2.44.0(@bpmn-io/properties-panel@3.62.0)(bpmn-js-properties-panel@5.65.2(@bpmn-io/properties-panel@3.62.0)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.1.0(moddle@8.2.1)))(diagram-js@15.30.1))(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.1.0(moddle@8.2.1)))(diagram-js@15.30.1)(preact@10.29.8)
       bpmn-js-executable-fix: 0.2.2(bpmn-js@18.33.1)
       bpmn-js-native-copy-paste: 0.3.0(bpmn-js@18.33.1)
-      bpmn-js-properties-panel: 5.65.2(@bpmn-io/properties-panel@3.60.2)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.0.1(moddle@8.2.1)))(diagram-js@15.30.1)
-      camunda-bpmn-js-behaviors: 1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.0.1(moddle@8.2.1))
+      bpmn-js-properties-panel: 5.65.2(@bpmn-io/properties-panel@3.62.0)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.1.0(moddle@8.2.1)))(diagram-js@15.30.1)
+      camunda-bpmn-js-behaviors: 1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@8.0.2)(zeebe-bpmn-moddle@2.1.0(moddle@8.2.1))
       camunda-bpmn-moddle: 8.0.2
       diagram-js: 15.30.1
       diagram-js-grid: 2.1.0
@@ -1692,7 +1737,7 @@ snapshots:
       diagram-js-origin: 1.4.2(diagram-js@15.30.1)
       inherits-browser: 0.1.0
       min-dash: 5.1.0
-      zeebe-bpmn-moddle: 2.0.1(moddle@8.2.1)
+      zeebe-bpmn-moddle: 2.1.0(moddle@8.2.1)
     transitivePeerDependencies:
       - moddle
       - preact
@@ -2014,9 +2059,9 @@ snapshots:
 
   fast-json-patch@3.1.1: {}
 
-  focus-trap@8.2.3:
+  focus-trap@8.2.6:
     dependencies:
-      tabbable: 6.5.0
+      tabbable: 6.5.3
 
   get-caller-file@2.0.5: {}
 
@@ -2183,7 +2228,7 @@ snapshots:
 
   svg-pathdata@6.0.3: {}
 
-  tabbable@6.5.0: {}
+  tabbable@6.5.3: {}
 
   tiny-glob@0.2.9:
     dependencies:
@@ -2208,38 +2253,38 @@ snapshots:
 
   vega-canvas@2.0.0: {}
 
-  vega-crossfilter@5.1.3:
+  vega-crossfilter@5.1.5:
     dependencies:
       d3-array: 3.2.4
-      vega-dataflow: 6.1.3
-      vega-util: 2.1.3
+      vega-dataflow: 6.1.5
+      vega-util: 2.1.4
 
-  vega-dataflow@6.1.3:
+  vega-dataflow@6.1.5:
     dependencies:
-      vega-format: 2.1.3
-      vega-loader: 5.1.3
-      vega-util: 2.1.3
+      vega-format: 2.1.4
+      vega-loader: 5.1.4
+      vega-util: 2.1.4
 
-  vega-embed@7.5.0(vega-lite@6.5.0(vega@6.4.2))(vega@6.4.2):
+  vega-embed@7.5.0(vega-lite@6.5.0(vega@6.4.3))(vega@6.4.3):
     dependencies:
       fast-json-patch: 3.1.1
       json-stringify-pretty-compact: 4.0.0
       semver: 7.8.6
       tslib: 2.9.1
-      vega: 6.4.2
+      vega: 6.4.3
       vega-interpreter: 2.3.2
-      vega-lite: 6.5.0(vega@6.4.2)
+      vega-lite: 6.5.0(vega@6.4.3)
       vega-schema-url-parser: 3.0.2
-      vega-themes: 3.0.0(vega-lite@6.5.0(vega@6.4.2))(vega@6.4.2)
+      vega-themes: 3.0.0(vega-lite@6.5.0(vega@6.4.3))(vega@6.4.3)
       vega-tooltip: 1.1.1
 
-  vega-encode@5.2.2:
+  vega-encode@5.2.3:
     dependencies:
       d3-array: 3.2.4
       d3-interpolate: 3.0.1
-      vega-dataflow: 6.1.3
-      vega-scale: 8.1.3
-      vega-util: 2.1.3
+      vega-dataflow: 6.1.5
+      vega-scale: 8.1.4
+      vega-util: 2.1.4
 
   vega-event-selector@4.0.0: {}
 
@@ -2248,228 +2293,235 @@ snapshots:
       '@types/estree': 1.0.10
       vega-util: 2.1.3
 
-  vega-force@5.1.3:
+  vega-expression@6.2.3:
+    dependencies:
+      '@types/estree': 1.0.10
+      vega-util: 2.1.4
+
+  vega-force@5.1.4:
     dependencies:
       d3-force: 3.0.0
-      vega-dataflow: 6.1.3
-      vega-util: 2.1.3
+      vega-dataflow: 6.1.5
+      vega-util: 2.1.4
 
-  vega-format@2.1.3:
+  vega-format@2.1.4:
     dependencies:
       d3-array: 3.2.4
       d3-format: 3.1.2
       d3-time-format: 4.1.0
-      vega-time: 3.3.0
-      vega-util: 2.1.3
+      vega-time: 3.3.2
+      vega-util: 2.1.4
 
-  vega-functions@6.2.2:
+  vega-functions@6.2.3:
     dependencies:
       d3-array: 3.2.4
       d3-color: 3.1.0
       d3-ease: 3.0.1
       d3-geo: 3.1.1
-      vega-dataflow: 6.1.3
-      vega-expression: 6.2.2
-      vega-scale: 8.1.3
-      vega-scenegraph: 5.3.0
-      vega-selections: 6.1.5
-      vega-statistics: 2.0.0
-      vega-time: 3.3.0
-      vega-util: 2.1.3
+      vega-dataflow: 6.1.5
+      vega-expression: 6.2.3
+      vega-scale: 8.1.4
+      vega-scenegraph: 5.3.2
+      vega-selections: 6.1.6
+      vega-statistics: 2.0.1
+      vega-time: 3.3.2
+      vega-util: 2.1.4
 
-  vega-geo@5.1.3:
+  vega-geo@5.1.4:
     dependencies:
       d3-array: 3.2.4
       d3-color: 3.1.0
       d3-geo: 3.1.1
       vega-canvas: 2.0.0
-      vega-dataflow: 6.1.3
-      vega-projection: 2.1.3
-      vega-statistics: 2.0.0
-      vega-util: 2.1.3
+      vega-dataflow: 6.1.5
+      vega-projection: 2.1.4
+      vega-statistics: 2.0.1
+      vega-util: 2.1.4
 
-  vega-hierarchy@5.1.3:
+  vega-hierarchy@5.1.4:
     dependencies:
       d3-hierarchy: 3.1.2
-      vega-dataflow: 6.1.3
-      vega-util: 2.1.3
+      vega-dataflow: 6.1.5
+      vega-util: 2.1.4
 
   vega-interpreter@2.3.2:
     dependencies:
       vega-util: 2.1.3
 
-  vega-label@2.1.3:
+  vega-label@2.1.5:
     dependencies:
       vega-canvas: 2.0.0
-      vega-dataflow: 6.1.3
-      vega-scenegraph: 5.3.0
-      vega-util: 2.1.3
+      vega-dataflow: 6.1.5
+      vega-scenegraph: 5.3.2
+      vega-util: 2.1.4
 
-  vega-lite@6.5.0(vega@6.4.2):
+  vega-lite@6.5.0(vega@6.4.3):
     dependencies:
       json-stringify-pretty-compact: 4.0.0
       tslib: 2.8.1
-      vega: 6.4.2
+      vega: 6.4.3
       vega-event-selector: 4.0.0
       vega-expression: 6.2.2
       vega-util: 2.1.3
       yargs: 18.2.0
 
-  vega-loader@5.1.3:
+  vega-loader@5.1.4:
     dependencies:
       d3-dsv: 3.0.1
       topojson-client: 3.1.0
-      vega-format: 2.1.3
-      vega-util: 2.1.3
+      vega-format: 2.1.4
+      vega-util: 2.1.4
 
-  vega-parser@7.1.3:
+  vega-parser@7.1.4:
     dependencies:
-      vega-dataflow: 6.1.3
+      vega-dataflow: 6.1.5
       vega-event-selector: 4.0.0
-      vega-functions: 6.2.2
-      vega-scale: 8.1.3
-      vega-util: 2.1.3
+      vega-functions: 6.2.3
+      vega-scale: 8.1.4
+      vega-util: 2.1.4
 
-  vega-projection@2.1.3:
+  vega-projection@2.1.4:
     dependencies:
       d3-geo: 3.1.1
       d3-geo-projection: 4.0.0
-      vega-scale: 8.1.3
+      vega-scale: 8.1.4
 
-  vega-regression@2.1.3:
+  vega-regression@2.1.5:
     dependencies:
       d3-array: 3.2.4
-      vega-dataflow: 6.1.3
-      vega-statistics: 2.0.0
-      vega-util: 2.1.3
+      vega-dataflow: 6.1.5
+      vega-statistics: 2.0.1
+      vega-util: 2.1.4
 
-  vega-runtime@7.1.3:
+  vega-runtime@7.1.4:
     dependencies:
-      vega-dataflow: 6.1.3
-      vega-util: 2.1.3
+      vega-dataflow: 6.1.5
+      vega-util: 2.1.4
 
-  vega-scale@8.1.3:
+  vega-scale@8.1.4:
     dependencies:
       d3-array: 3.2.4
       d3-interpolate: 3.0.1
       d3-scale: 4.0.2
       d3-scale-chromatic: 3.1.0
-      vega-time: 3.3.0
-      vega-util: 2.1.3
+      vega-time: 3.3.2
+      vega-util: 2.1.4
 
-  vega-scenegraph@5.3.0:
+  vega-scenegraph@5.3.2:
     dependencies:
       d3-path: 3.1.0
       d3-shape: 3.2.0
       vega-canvas: 2.0.0
-      vega-loader: 5.1.3
-      vega-scale: 8.1.3
-      vega-util: 2.1.3
+      vega-loader: 5.1.4
+      vega-scale: 8.1.4
+      vega-util: 2.1.4
 
   vega-schema-url-parser@3.0.2: {}
 
-  vega-selections@6.1.5:
+  vega-selections@6.1.6:
     dependencies:
       d3-array: 3.2.4
-      vega-expression: 6.2.2
-      vega-util: 2.1.3
+      vega-expression: 6.2.3
+      vega-util: 2.1.4
 
-  vega-statistics@2.0.0:
+  vega-statistics@2.0.1:
     dependencies:
       d3-array: 3.2.4
 
-  vega-themes@3.0.0(vega-lite@6.5.0(vega@6.4.2))(vega@6.4.2):
+  vega-themes@3.0.0(vega-lite@6.5.0(vega@6.4.3))(vega@6.4.3):
     dependencies:
-      vega: 6.4.2
-      vega-lite: 6.5.0(vega@6.4.2)
+      vega: 6.4.3
+      vega-lite: 6.5.0(vega@6.4.3)
 
-  vega-time@3.3.0:
+  vega-time@3.3.2:
     dependencies:
       d3-array: 3.2.4
       d3-time: 3.1.0
-      vega-util: 2.1.3
+      vega-util: 2.1.4
 
   vega-tooltip@1.1.1:
     dependencies:
       vega-util: 2.1.3
 
-  vega-transforms@5.2.2:
+  vega-transforms@5.2.4:
     dependencies:
       d3-array: 3.2.4
-      vega-dataflow: 6.1.3
-      vega-statistics: 2.0.0
-      vega-time: 3.3.0
-      vega-util: 2.1.3
+      vega-dataflow: 6.1.5
+      vega-statistics: 2.0.1
+      vega-time: 3.3.2
+      vega-util: 2.1.4
 
-  vega-typings@2.3.0:
+  vega-typings@2.3.2:
     dependencies:
       '@types/geojson': 7946.0.16
       vega-event-selector: 4.0.0
-      vega-expression: 6.2.2
-      vega-util: 2.1.3
+      vega-expression: 6.2.3
+      vega-util: 2.1.4
 
   vega-util@2.1.3: {}
 
-  vega-view-transforms@5.2.2:
-    dependencies:
-      vega-dataflow: 6.1.3
-      vega-scenegraph: 5.3.0
-      vega-util: 2.1.3
+  vega-util@2.1.4: {}
 
-  vega-view@6.2.0:
+  vega-view-transforms@5.2.3:
+    dependencies:
+      vega-dataflow: 6.1.5
+      vega-scenegraph: 5.3.2
+      vega-util: 2.1.4
+
+  vega-view@6.2.2:
     dependencies:
       d3-array: 3.2.4
       d3-timer: 3.0.1
-      vega-dataflow: 6.1.3
-      vega-format: 2.1.3
-      vega-functions: 6.2.2
-      vega-runtime: 7.1.3
-      vega-scenegraph: 5.3.0
-      vega-util: 2.1.3
+      vega-dataflow: 6.1.5
+      vega-format: 2.1.4
+      vega-functions: 6.2.3
+      vega-runtime: 7.1.4
+      vega-scenegraph: 5.3.2
+      vega-util: 2.1.4
 
-  vega-voronoi@5.1.3:
+  vega-voronoi@5.1.4:
     dependencies:
       d3-delaunay: 6.0.4
-      vega-dataflow: 6.1.3
-      vega-util: 2.1.3
+      vega-dataflow: 6.1.5
+      vega-util: 2.1.4
 
-  vega-wordcloud@5.1.3:
+  vega-wordcloud@5.1.4:
     dependencies:
       vega-canvas: 2.0.0
-      vega-dataflow: 6.1.3
-      vega-scale: 8.1.3
-      vega-statistics: 2.0.0
-      vega-util: 2.1.3
+      vega-dataflow: 6.1.5
+      vega-scale: 8.1.4
+      vega-statistics: 2.0.1
+      vega-util: 2.1.4
 
-  vega@6.4.2:
+  vega@6.4.3:
     dependencies:
-      vega-crossfilter: 5.1.3
-      vega-dataflow: 6.1.3
-      vega-encode: 5.2.2
+      vega-crossfilter: 5.1.5
+      vega-dataflow: 6.1.5
+      vega-encode: 5.2.3
       vega-event-selector: 4.0.0
-      vega-expression: 6.2.2
-      vega-force: 5.1.3
-      vega-format: 2.1.3
-      vega-functions: 6.2.2
-      vega-geo: 5.1.3
-      vega-hierarchy: 5.1.3
-      vega-label: 2.1.3
-      vega-loader: 5.1.3
-      vega-parser: 7.1.3
-      vega-projection: 2.1.3
-      vega-regression: 2.1.3
-      vega-runtime: 7.1.3
-      vega-scale: 8.1.3
-      vega-scenegraph: 5.3.0
-      vega-statistics: 2.0.0
-      vega-time: 3.3.0
-      vega-transforms: 5.2.2
-      vega-typings: 2.3.0
-      vega-util: 2.1.3
-      vega-view: 6.2.0
-      vega-view-transforms: 5.2.2
-      vega-voronoi: 5.1.3
-      vega-wordcloud: 5.1.3
+      vega-expression: 6.2.3
+      vega-force: 5.1.4
+      vega-format: 2.1.4
+      vega-functions: 6.2.3
+      vega-geo: 5.1.4
+      vega-hierarchy: 5.1.4
+      vega-label: 2.1.5
+      vega-loader: 5.1.4
+      vega-parser: 7.1.4
+      vega-projection: 2.1.4
+      vega-regression: 2.1.5
+      vega-runtime: 7.1.4
+      vega-scale: 8.1.4
+      vega-scenegraph: 5.3.2
+      vega-statistics: 2.0.1
+      vega-time: 3.3.2
+      vega-transforms: 5.2.4
+      vega-typings: 2.3.2
+      vega-util: 2.1.4
+      vega-view: 6.2.2
+      vega-view-transforms: 5.2.3
+      vega-voronoi: 5.1.4
+      vega-wordcloud: 5.1.4
 
   w3c-keyname@2.2.8: {}
 
@@ -2492,6 +2544,6 @@ snapshots:
       y18n: 5.0.8
       yargs-parser: 22.0.0
 
-  zeebe-bpmn-moddle@2.0.1(moddle@8.2.1):
+  zeebe-bpmn-moddle@2.1.0(moddle@8.2.1):
     dependencies:
       moddle: 8.2.1
