@@ -4560,7 +4560,7 @@ class BrowserTest : AntsTest() {
         assertThat(brokenSource).isVisible()
         assertThat(brokenSource).containsText("Spec --> --> ]")
         assertThat(mermaidError).isVisible()
-        assertThat(mermaidError).containsText("Parse error")
+        assertThat(mermaidError).containsText("Error at line 2, column 12: Expected a node id")
         assertThat(mermaidError).hasCSS("background-color", resolvedColour("--badSoft"))
         assertThat(mermaidError).hasCSS("color", resolvedColour("--badText"))
         assertThat(page.locator("#ticket .mermaid")).hasCount(0)
@@ -4592,7 +4592,7 @@ class BrowserTest : AntsTest() {
 
     private fun drawnColours() = (page.locator("#ticket .mermaid svg").evaluateAll(
         "svgs => svgs.map(svg => { const style = s => getComputedStyle(svg.querySelector(s)); const node = style('.node rect'); " +
-            "return [node.fill, node.stroke, style('.nodeLabel').color, style('.flowchart-link').stroke] })",
+            "return [node.fill, node.stroke, style('.node text').fill, style('.flowchart-link').stroke] })",
     ) as List<*>).map { colours -> (colours as List<*>).map { it as String }.let { (node, border, label, edge) -> DiagramColours(node, border, label, edge) } }
 
     private fun assertDiagramDrawnIn(expected: DiagramColours, theme: String) = eventually {

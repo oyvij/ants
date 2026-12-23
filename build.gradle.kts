@@ -80,7 +80,7 @@ tasks.processResources {
         into("static/vendor/camunda-bpmn-js")
     }
     from("node_modules/mermaid/dist") {
-        include("mermaid.esm.min.mjs", "chunks/mermaid.esm.min/*.mjs")
+        include("mermaid.esm.min.mjs", "chunks/*.mjs")
         into("static/vendor/mermaid")
     }
     // Gridstack, the Dashboards' grid (MIT), with its licence notice.
