@@ -43,7 +43,7 @@ Assignment repeats them.
    Done when every note is resolved and every changed paragraph of his has a mapping or needs none.
 4. **Check the contract.** Each Assignment still ends in its `ants.result-schema`'s answer, and no new text of his
    contradicts an Ants rule the Assignment leaves unaddressed.
-5. **Test and ship.** `scripts/affected-tests --run`, then the browser shard on CI as `CLAUDE.md` says. Commit
+5. **Test and ship.** `scripts/affected-tests --run`, then the browser shard on CI as `AGENTS.md` says. Commit
    (`Matt Pocock's Skills are his v<version>`), push, and open a pull request listing each Assignment line you added
    and why. Done when the tests are green and the pull request is open.
 
