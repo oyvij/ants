@@ -33,8 +33,8 @@ importers:
         specifier: 6.4.5
         version: 6.4.5
       vega-embed:
-        specifier: 7.5.0
-        version: 7.5.0(vega-lite@6.5.0(vega@6.4.5))(vega@6.4.5)
+        specifier: 8.0.1
+        version: 8.0.1(vega-lite@6.5.0(vega@6.4.5))(vega@6.4.5)
       vega-lite:
         specifier: 6.5.0
         version: 6.5.0(vega@6.4.5)
@@ -918,8 +918,8 @@ packages:
   vega-dataflow@6.1.7:
     resolution: {integrity: sha512-RYASnhXF692b1Wc0Px/kuFmpBLEVFmBcxf4RxMdj2PB0z8+0Y6HuC8lt6CDXqNGA4xMsVDqRStYam1ksgo1oPQ==}
 
-  vega-embed@7.5.0:
-    resolution: {integrity: sha512-yMWESpohQ/l9UIRtjZSC73pMjQfaxJSxBc77TFfvWU5ppczdqclyidWK0+hM62uaY+hx4x8TDgFJbwG+MbyGUQ==}
+  vega-embed@8.0.1:
+    resolution: {integrity: sha512-wRcA9GhkhOv9V86EagbTUxQG35Vsi9os09me3Rn2szejyHsnF9URX+OBPCtcA1xNieywcX6hVyP0qZ1ny50Oyw==}
     peerDependencies:
       vega: '*'
       vega-lite: '*'
@@ -1003,8 +1003,8 @@ packages:
   vega-time@3.3.4:
     resolution: {integrity: sha512-WiDY+eVLIVYC9iXZrQRi5R7kOjklIgN6Zp5kWcM/McvUsUYwiuQuQZTh+cM3GohRYjfeB7/+xJLXBGrqD1YUDQ==}
 
-  vega-tooltip@1.1.1:
-    resolution: {integrity: sha512-slc09Cd+r4RECeHfIsoSTXUfCIJdX6rL0KtJz+fxgejdTAUQJ/eCGZIL83lWTpaY6kWH6ggs9vkK9YaYJWkyhQ==}
+  vega-tooltip@2.0.1:
+    resolution: {integrity: sha512-xvZdk9gJl8nixZinua8u5vLwavoAJHeOBD1OaP+dadyzTeK4MFZxglKObt5lBhv16NqYmtw0Z19ommxD0p/Z7Q==}
 
   vega-transforms@5.2.6:
     resolution: {integrity: sha512-Mq3ehdDx7rdihra5JrlwydYA0Z0cjjyjseiIbcNsoqP5LtZBC+kF4M1/Nx8Dhgjk0XQRYtrfDN4HyusUYcwgQQ==}
@@ -2076,7 +2076,7 @@ snapshots:
       vega-loader: 5.1.6
       vega-util: 2.1.6
 
-  vega-embed@7.5.0(vega-lite@6.5.0(vega@6.4.5))(vega@6.4.5):
+  vega-embed@8.0.1(vega-lite@6.5.0(vega@6.4.5))(vega@6.4.5):
     dependencies:
       fast-json-patch: 3.1.1
       json-stringify-pretty-compact: 4.0.0
@@ -2087,7 +2087,7 @@ snapshots:
       vega-lite: 6.5.0(vega@6.4.5)
       vega-schema-url-parser: 3.0.2
       vega-themes: 3.0.0(vega-lite@6.5.0(vega@6.4.5))(vega@6.4.5)
-      vega-tooltip: 1.1.1
+      vega-tooltip: 2.0.1
 
   vega-encode@5.2.5:
     dependencies:
@@ -2157,7 +2157,7 @@ snapshots:
 
   vega-interpreter@2.3.2:
     dependencies:
-      vega-util: 2.1.3
+      vega-util: 2.1.6
 
   vega-label@2.1.7:
     dependencies:
@@ -2250,9 +2250,10 @@ snapshots:
       d3-time: 3.1.0
       vega-util: 2.1.6
 
-  vega-tooltip@1.1.1:
+  vega-tooltip@2.0.1:
     dependencies:
-      vega-util: 2.1.3
+      vega-typings: 2.3.4
+      vega-util: 2.1.6
 
   vega-transforms@5.2.6:
     dependencies:

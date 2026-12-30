@@ -10,7 +10,7 @@
     "gridstack": "14.1.1",
     "mermaid": "13.0.0",
     "vega": "6.4.5",
-    "vega-embed": "7.5.0",
+    "vega-embed": "8.0.1",
     "vega-lite": "6.5.0"
   }
 }
