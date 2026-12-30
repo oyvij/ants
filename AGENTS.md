@@ -2,9 +2,6 @@
 
 Runs BPMN Processes whose Tasks are AI agents.
 
-- Vocabulary: `GLOSSARY.md`. Decisions: `docs/adr/`.
-- Issues live on the public GitHub repo `oyvij/ants` (personal account, never an org), driven with
-  `gh`. See `docs/agents/issue-tracker.md`.
 - Testing: while building, run only what the change touches, locally: `scripts/affected-tests --run` (seconds to a
   minute). Before pushing, run its classes, or the whole local suite (`./gradlew test -Pshard=rest`) when it says so.
   An Agent Task in an Ants Run doesn't run the whole local suite unless it has to.
@@ -21,3 +18,17 @@ Runs BPMN Processes whose Tasks are AI agents.
 - A spec is a GitHub issue, and its Tickets are its sub-issues. The first one, "Spec: Ants v1" (#27), lived in
   `docs/spec.md` until it was deleted; #27 links its last version.
 - Helper scripts live in `scripts/` (each prints its usage with `--help`); project skills in `.claude/skills/`.
+
+## Agent skills
+
+### Issue tracker
+
+Use GitHub Issues on `oyvij/ants` via `gh` for specs and Tickets. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Use Matt Pocock’s five default GitHub labels. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Ants is a single-context repo with `GLOSSARY.md` and `docs/adr/`. See `docs/agents/domain.md`.
