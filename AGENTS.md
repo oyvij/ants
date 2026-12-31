@@ -11,8 +11,8 @@ Runs BPMN Processes whose Tasks are AI agents.
   no CI; the full suite runs on the pull request and on main, and gates the merge and the release. A red job that
   is a flake reruns alone (`gh run rerun <id> --failed`), and the flaky test gets a fix of its own. Before handing
   tickets to parallel agents, run `gh workflow run soak.yml` (the suite five times at once, under CPU load, in random
-  order) and fix any test it finds flaky. Main must never go red after a merge: before marking a PR ready or
-  reporting a spec done, merge main into the branch, run the full suite on CI on that tip
+  order) and fix any test it finds flaky. Main must never go red after a merge. Before merging a PR or
+  reporting a spec done, bring the branch up to date with its target and run the full suite on CI on that tip
   (`gh workflow run ci.yml --ref <branch>`), fix every failure and rerun until all shards are green. A green run
   from before the last merge doesn't count.
 - A spec is a GitHub issue, and its Tickets are its sub-issues. The first one, "Spec: Ants v1" (#27), lived in
@@ -29,13 +29,13 @@ For every implementation of a spec with multiple Tickets, including work started
 2. Use the spec's native GitHub dependencies to choose a Ticket. Read its context with
    `scripts/ticket-context <ticket-number>`. Start `ticket/<ticket-number>` from the integration branch
    after the Ticket's blockers are resolved and their changes are integrated.
-3. Open a draft Ticket PR with `spec/<spec-number>` as its base. Link the Ticket and spec, record the
+3. Open a regular Ticket PR with `spec/<spec-number>` as its base. Link the Ticket and spec, record the
    acceptance evidence in the PR, and run the affected local tests. Bring in the current integration
    branch and require review and green full CI on the Ticket PR before squash-merging it there. Record
    the result on the Ticket and close it after that merge so dependent Tickets can start.
 4. After all Tickets are integrated, open or update the spec PR from `spec/<spec-number>` to `main`.
    Merge the latest `origin/main` into the integration branch and run the full CI workflow on that exact
-   tip before marking the PR ready. This single PR is the path to `main` for the spec. Close the spec
+   tip before merging. This single PR is the path to `main` for the spec. Close the spec
    after it merges.
 
 ## Agent skills
