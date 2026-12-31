@@ -18,6 +18,7 @@ jobs:
     # Apple silicon: the tarball's Java runtime is the build machine's.
     runs-on: macos-15
     permissions:
+      actions: read
       contents: write
     outputs:
       version: ${{ steps.beta.outputs.version }}
@@ -37,8 +38,22 @@ jobs:
           echo "beta=$beta" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
+      - name: Require CI evidence for the beta tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BETA: ${{ steps.beta.outputs.beta }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$BETA" --jq .sha)
+          run=$(scripts/ci/find-tested-tree "$sha")
+          if [ -z "$run" ]; then
+            echo "::error::$BETA has no CI run with passing offline CLI proof and all three shards"
+            exit 1
+          fi
+          echo "CI run $run proved $BETA at $sha."
+          echo "PROVEN_SHA=$sha" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
         with:
-          ref: ${{ steps.beta.outputs.beta }}
+          ref: ${{ env.PROVEN_SHA }}
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -55,6 +70,7 @@ jobs:
   image:
     needs: release
     permissions:
+      actions: read
       contents: read
       packages: write
     uses: ./.github/workflows/image.yml

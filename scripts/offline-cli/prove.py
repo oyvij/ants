@@ -1,0 +1,390 @@
+"""Prove the minimum Task contract with each real CLI against scripted HTTP responses."""
+import argparse
+from copy import deepcopy
+from collections import deque
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import secrets
+import signal
+import subprocess
+import tempfile
+import threading
+import time
+
+from endpoint import Endpoint
+
+CLI_VERSIONS = {"claude": "2.1.358", "codex": "0.180.0"}
+WAIT = 30
+SCHEMA = {
+    "type": "object", "additionalProperties": False,
+    "properties": {
+        "outcome": {"enum": ["done", "stuck"]},
+        "summary": {"type": "string"},
+        "needs": {"type": "string"},
+        "output": {
+            "type": "object", "additionalProperties": False,
+            "properties": {"file": {"type": "string"}}, "required": ["file"],
+        },
+    },
+    "required": ["outcome", "summary"],
+    "if": {"properties": {"outcome": {"const": "done"}}},
+    "then": {"required": ["output"], "not": {"required": ["needs"]}},
+    "else": {"required": ["needs"], "not": {"required": ["output"]}},
+}
+
+
+def check(condition, gap):
+    if not condition:
+        raise RuntimeError(gap)
+
+
+def record(**event):
+    print(json.dumps(event), flush=True)
+
+
+def processes():
+    """Use PID and start time together so that a reused PID cannot pass as a survivor."""
+    found = {}
+    for entry in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            fields = entry.read_text().rsplit(") ", 1)[1].split()
+        except FileNotFoundError:
+            continue
+        found[int(entry.parent.name)] = (int(fields[1]), fields[19])
+    return found
+
+
+def descendants(pid, snapshot):
+    children = {child for child, (parent, _) in snapshot.items() if parent == pid}
+    for child in tuple(children):
+        children.update(descendants(child, snapshot))
+    return children
+
+
+def wait_for(predicate, gap):
+    until = time.monotonic() + WAIT
+    while time.monotonic() < until:
+        result = predicate()
+        if result:
+            return result
+        time.sleep(0.05)
+    raise RuntimeError(gap)
+
+
+class Cli:
+    def __init__(self, proof, args, phase):
+        self.proof = proof
+        self.phase = phase
+        self.trace = proof.root / f"{phase}.trace"
+        self.errors = (proof.root / f"{phase}.stderr").open("w")
+        self.proc = subprocess.Popen(
+            ["strace", "-f", "-qq", "-s", "0", "-e", "trace=%network",
+             "-o", str(self.trace), "--", *args],
+            cwd=proof.workspace, env=proof.env, start_new_session=True,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.errors,
+            text=True, bufsize=1,
+        )
+        self.events = queue.Queue()
+        self.request_id = 0
+        self.pending = deque()
+
+        def read():
+            for line in self.proc.stdout:
+                self.events.put(line)
+            self.events.put(None)
+
+        threading.Thread(target=read, daemon=True).start()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        try:
+            self.stop_tree()
+            self.proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.stop_tree(signal.SIGKILL)
+            self.proc.kill()
+            self.proc.wait(timeout=5)
+        finally:
+            self.errors.close()
+        self.audit()
+
+    def audit(self):
+        # AF_UNIX is local to this disposable container. For IP sockets only the fixture
+        # listener is permitted. Check attempted destinations, including failed syscalls.
+        for line in self.trace.read_text().splitlines():
+            if re.search(r"\b(connect|sendto|sendmsg|sendmmsg)\(", line) and "AF_INET" in line:
+                addresses = re.findall(r"\{sa_family=AF_INET[^}]*\}", line)
+                allowed = f'sin_port=htons({self.proof.endpoint.port}), sin_addr=inet_addr("127.0.0.1")'
+                check(addresses and all(allowed in address for address in addresses),
+                      f"{self.phase}: attempted traffic outside the fixture listener")
+
+    def stop_tree(self, sig=signal.SIGTERM):
+        snapshot = processes()
+        for pid in descendants(self.proc.pid, snapshot):
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                pass
+
+    def wait(self, status):
+        try:
+            exit_code = self.proc.wait(timeout=WAIT)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(f"{self.phase}: CLI did not exit") from None
+        record(phase=self.phase, process_exit=exit_code)
+        check(exit_code in status, f"{self.phase}: unexpected CLI exit {exit_code}")
+
+    def send(self, value):
+        self.proc.stdin.write(json.dumps(value) + "\n")
+        self.proc.stdin.flush()
+
+    def read_event(self, until, stage):
+        while time.monotonic() < until:
+            if self.proof.endpoint.failure:
+                raise RuntimeError(self.proof.endpoint.failure)
+            try:
+                line = self.events.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            check(line is not None, f"{stage}: CLI closed its stream (exit {self.proc.poll()})")
+            event = json.loads(line)
+            if self.proof.provider == "codex":
+                if "method" in event:
+                    method = event["method"]
+                    check("id" not in event, "unexpected App Server request during core proof")
+                    if method in {"thread/started", "turn/started", "turn/completed", "item/completed",
+                                  "thread/tokenUsage/updated", "turn/plan/updated"}:
+                        record(phase=self.phase, event=method,
+                               item=event.get("params", {}).get("item", {}).get("type"))
+            elif event.get("type") in {"system", "assistant", "user", "result"}:
+                record(phase=self.phase, event=event["type"], subtype=event.get("subtype"))
+            check("error" not in event, f"{stage}: App Server returned an error")
+            return event
+        raise RuntimeError(f"{stage}: timed out")
+
+    def until(self, predicate, stage):
+        until = time.monotonic() + WAIT
+        while True:
+            event = self.pending.popleft() if self.pending else self.read_event(until, stage)
+            if predicate(event):
+                return event
+
+    def request(self, method, params):
+        self.request_id += 1
+        request_id = self.request_id
+        self.send({"id": request_id, "method": method, "params": params})
+        until = time.monotonic() + WAIT
+        while True:
+            event = self.read_event(until, method)
+            if event.get("id") == request_id:
+                return event["result"]
+            # A turn notification can precede its own start or interrupt response.
+            self.pending.append(event)
+
+
+class Proof:
+    def __init__(self, provider, binary, root):
+        self.provider = provider
+        self.binary = binary
+        self.schema = deepcopy(SCHEMA)
+        if provider == "codex":
+            for keyword in ("if", "then", "else"):
+                del self.schema[keyword]
+            properties = self.schema["properties"]
+            properties["outcome"]["type"] = "string"
+            for field in ("output", "needs"):
+                properties[field] = {"anyOf": [properties[field], {"type": "null"}]}
+            self.schema["required"] = ["outcome", "summary", "output", "needs"]
+        self.root = Path(root)
+        self.workspace = self.root / "workspace"
+        self.workspace.mkdir()
+        home = self.root / "home"
+        home.mkdir()
+        self.nonce = secrets.token_hex(12)
+        self.endpoint = Endpoint(self)
+        self.env = {
+            "HOME": str(home), "USER": "node", "PATH": "/usr/local/bin:/usr/bin:/bin",
+            "LANG": "C.UTF-8", "TERM": "dumb", "SHELL": "/bin/bash",
+            "XDG_CONFIG_HOME": str(home / ".config"), "XDG_CACHE_HOME": str(home / ".cache"),
+            "CLAUDE_CONFIG_DIR": str(home / ".claude"), "CODEX_HOME": str(home / ".codex"),
+            "ANTHROPIC_API_KEY": "ants-synthetic", "OPENAI_API_KEY": "ants-synthetic",
+            "ANTHROPIC_BASE_URL": self.endpoint.url,
+            "DISABLE_NON_ESSENTIAL_MODEL_CALLS": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+            "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1", "DISABLE_AUTOUPDATER": "1",
+        }
+
+    def version(self):
+        check(os.path.isfile(self.binary) and os.access(self.binary, os.X_OK),
+              f"required binary missing or not executable: {self.provider}")
+        with Cli(self, [self.binary, "--version"], "version") as cli:
+            cli.wait({0})
+            version = cli.events.get(timeout=5)
+            expected = (f"{CLI_VERSIONS['claude']} (Claude Code)" if self.provider == "claude"
+                        else f"codex-cli {CLI_VERSIONS['codex']}")
+            check(version and version.strip() == expected, f"wrong binary or version: expected {expected}")
+            record(provider=self.provider, version=expected)
+
+    def result(self, phase):
+        result = {"outcome": "done", "summary": phase, "output": {"file": "proof.txt"}}
+        if self.provider == "codex":
+            result["needs"] = None
+        return result
+
+    def verify_result(self, phase, result):
+        check(result == self.result(phase), f"{phase}: missing or incorrect structured Result")
+        check((self.workspace / "proof.txt").is_file(), f"{phase}: tool did not create proof.txt")
+        check((self.workspace / "proof.txt").read_text() == self.nonce + "\n",
+              f"{phase}: tool wrote unexpected contents")
+        record(phase=phase, result=result, file_verified=True)
+
+    def prompt(self, phase):
+        return {"work": f"Write and verify the marker {self.nonce}.",
+                "resume": "Resume the previous conversation and report its file.",
+                "cancel": "Start the long-running tool so it can be cancelled."}[phase]
+
+    def cancellation_targets(self, cli):
+        marker = self.workspace / "sleep.pid"
+        child = wait_for(lambda: marker.is_file() and marker.read_text().strip(), "cancel: tool never started")
+        snapshot = processes()
+        targets = descendants(cli.proc.pid, snapshot)
+        check(int(child) in targets, "cancel: long-running tool child is not alive under the CLI")
+        tool = snapshot[int(child)][0]
+        check(tool in targets, "cancel: missing parent of the long-running tool child")
+        return ({pid: snapshot[pid][1] for pid in targets},
+                {pid: snapshot[pid][1] for pid in descendants(tool, snapshot) | {tool}})
+
+    def verify_cancelled(self, targets, gap):
+        def gone():
+            current = processes()
+            return all(pid not in current or current[pid][1] != start for pid, start in targets.items())
+
+        wait_for(gone, gap)
+        record(phase="cancel", descendants_terminated=len(targets))
+
+    def claude(self):
+        session = None
+        for phase in ("work", "resume", "cancel"):
+            self.endpoint.begin(phase)
+            args = [self.binary, "-p", "--verbose", "--input-format", "stream-json",
+                    "--output-format", "stream-json", "--model", "claude-haiku-4-5",
+                    "--setting-sources", "", "--strict-mcp-config",
+                    "--tools", "Bash", "--allowedTools", "Bash",
+                    "--json-schema", json.dumps(self.schema)]
+            if session:
+                args += ["--resume", session]
+            with Cli(self, args, phase) as cli:
+                cli.send({"type": "user", "message": {"role": "user", "content": self.prompt(phase)}})
+                init = cli.until(lambda e: e.get("type") == "system" and e.get("subtype") == "init",
+                                 f"{phase}: Claude streaming initialization")
+                check(init.get("session_id") and (session is None or init["session_id"] == session),
+                      f"{phase}: incorrect Claude session id")
+                session = init["session_id"]
+                if phase == "cancel":
+                    targets, _ = self.cancellation_targets(cli)
+                    cli.stop_tree()
+                    cli.wait({-signal.SIGTERM, 128 + signal.SIGTERM})
+                    self.verify_cancelled(targets, "cancel: CLI or tool descendant survived exit")
+                else:
+                    event = cli.until(lambda e: e.get("type") == "result", f"{phase}: Claude completion")
+                    check(event.get("subtype") == "success" and event.get("is_error") is False
+                          and event.get("session_id") == session, f"{phase}: Claude Result envelope failed")
+                    self.verify_result(phase, event.get("structured_output"))
+                    cli.proc.stdin.close()
+                    cli.wait({0})
+            self.endpoint.verify(phase)
+
+    def codex(self):
+        config = Path(self.env["CODEX_HOME"])
+        config.mkdir()
+        (config / "config.toml").write_text(f'''
+model = "gpt-5.4"
+model_provider = "fixture"
+check_for_update_on_startup = false
+[features]
+plugins = false
+daemon_updates = false
+[model_providers.fixture]
+name = "Offline fixture"
+base_url = "{self.endpoint.url}/v1"
+env_key = "OPENAI_API_KEY"
+request_max_retries = 0
+stream_max_retries = 0
+[analytics]
+enabled = false
+[feedback]
+enabled = false
+''')
+        thread = None
+        for phase in ("work", "resume", "cancel"):
+            self.endpoint.begin(phase)
+            with Cli(self, [self.binary, "app-server", "--listen", "stdio://"], phase) as cli:
+                init = cli.request("initialize", {"clientInfo": {"name": "ants_offline_proof", "version": "1"}})
+                check(init.get("userAgent"), "App Server initialization missing userAgent")
+                cli.send({"method": "initialized"})
+                params = {"cwd": str(self.workspace), "approvalPolicy": "never", "sandbox": "danger-full-access"}
+                if thread:
+                    params["threadId"] = thread
+                started = cli.request("thread/resume" if thread else "thread/start", params)
+                check(started["thread"]["id"] and (thread is None or started["thread"]["id"] == thread),
+                      f"{phase}: incorrect App Server thread id")
+                thread = started["thread"]["id"]
+                turn = cli.request("turn/start", {"threadId": thread, "outputSchema": self.schema,
+                                   "input": [{"type": "text", "text": self.prompt(phase)}]})["turn"]["id"]
+                if phase == "cancel":
+                    targets, tool = self.cancellation_targets(cli)
+                    cli.request("turn/interrupt", {"threadId": thread, "turnId": turn})
+                    completed = self.completed_turn(cli)
+                    check(completed["id"] == turn and completed["status"] == "interrupted",
+                          "cancel: App Server did not report the interrupted turn")
+                    self.verify_cancelled(tool, "cancel: tool survived App Server turn interrupt")
+                    record(phase="cancel", turn_status="interrupted")
+                else:
+                    item = cli.until(lambda e: e.get("method") == "item/completed"
+                                     and e["params"]["item"]["type"] == "agentMessage",
+                                     f"{phase}: App Server structured message")["params"]
+                    check(item["turnId"] == turn and item["threadId"] == thread, f"{phase}: wrong turn or thread")
+                    completed = self.completed_turn(cli)
+                    check(completed["id"] == turn and completed["status"] == "completed",
+                          f"{phase}: App Server turn did not complete")
+                    self.verify_result(phase, json.loads(item["item"]["text"]))
+                cli.proc.stdin.close()
+                cli.wait({0})
+                if phase == "cancel":
+                    self.verify_cancelled(targets, "cancel: CLI or tool descendant survived exit")
+            self.endpoint.verify(phase)
+
+    @staticmethod
+    def completed_turn(cli):
+        event = cli.until(lambda e: e.get("method") == "turn/completed", "App Server turn completion")
+        return event["params"]["turn"]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("provider", choices=CLI_VERSIONS)
+    parser.add_argument("binary", help="absolute path to the pinned executable")
+    args = parser.parse_args()
+    if {interface.name for interface in Path("/sys/class/net").iterdir()} != {"lo"}:
+        record(provider=args.provider, failure="expected a network namespace with loopback only")
+        return 1
+    with tempfile.TemporaryDirectory(prefix="ants-cli-") as root:
+        proof = Proof(args.provider, args.binary, root)
+        try:
+            proof.version()
+            getattr(proof, args.provider)()
+        except RuntimeError as failure:
+            record(provider=args.provider, failure=str(failure))
+            return 1
+        finally:
+            proof.endpoint.close()
+    record(provider=args.provider, status="passed")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

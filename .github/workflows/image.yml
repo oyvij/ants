@@ -20,12 +20,29 @@ jobs:
   image:
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
       packages: write
     steps:
+      - if: github.event_name == 'workflow_dispatch' && github.workflow == 'image'
+        uses: actions/checkout@v7
+      - if: github.event_name == 'workflow_dispatch' && github.workflow == 'image'
+        name: Require CI evidence for the release tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/v$VERSION" --jq .sha)
+          run=$(scripts/ci/find-tested-tree "$sha")
+          if [ -z "$run" ]; then
+            echo "::error::v$VERSION has no CI run with passing offline CLI proof and all three shards"
+            exit 1
+          fi
+          echo "CI run $run proved v$VERSION at $sha."
+          echo "PROVEN_SHA=$sha" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         with:
-          ref: v${{ inputs.version }}
+          ref: ${{ env.PROVEN_SHA || format('v{0}', inputs.version) }}
       - uses: actions/setup-java@v6
         with:
           distribution: temurin

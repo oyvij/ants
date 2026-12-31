@@ -1,0 +1,30 @@
+# Offline CLI proof
+
+Run `scripts/offline-cli/run` on Linux with Docker and jq. The runner acquires the pinned npm packages while building the image. Each scenario runs as an unprivileged user with a disposable home and workspace, synthetic credentials, and an HTTP fixture on loopback. The runtime container has no external network, and the harness fails on attempts to reach an IP address or port outside the fixture. The fixture supplies model responses. The actual CLI runs the command, writes the file, produces the Result, persists the session, and handles cancellation.
+
+| Provider | Tested and minimum proven version | Required Task contract |
+| --- | --- | --- |
+| Claude Code | 2.1.358 | Stream JSON initialization, Bash file write, Result via `StructuredOutput`, session resume in a new process, Task process tree termination |
+| Codex | 0.180.0 | App Server initialization over stdio, `exec_command` file write, strict Result schema, thread resume in a new process, `turn/interrupt` and Task process tree termination |
+
+CI accepts the exact versions above. Raising a pin requires rerunning both scenarios. The proof uses one model identifier per fixture and makes no claim about supported production models. The Codex fixture disables background plugins, daemon updates, and startup update checks to keep the turn offline. Later adapters need their own permission and settings coverage.
+
+## Optional capabilities
+
+Each consuming Ticket must prove the native behavior or the Ants implementation before enabling the capability.
+
+| Capability | Evidence from this proof | Required follow-up |
+| --- | --- | --- |
+| Approval routing | The fixture runs one pre-authorized tool action per provider. | Prove provider requests routed through Ants decisions or enforce Ants-owned approvals for every route. [#422](https://github.com/oyvij/ants/issues/422) |
+| Scoped local tool relay | Both built-in commands wrote the intended file in the disposable workspace. | Prove equivalent scoped relay and enforcement for local tools, files, and commands. [#414](https://github.com/oyvij/ants/issues/414), [#444](https://github.com/oyvij/ants/issues/444) |
+| Steering | A fresh process resumed each persisted conversation. Codex interrupted a turn. | Prove in-flight message delivery or an Ants stop-and-resume path with the same permissions. [#428](https://github.com/oyvij/ants/issues/428) |
+| Skills | The core scenarios require zero Skills. | Prove isolated Skill selection or supply authorized material through Ants. [#426](https://github.com/oyvij/ants/issues/426) |
+| Account and model metadata | The fixtures authenticate with synthetic keys and select explicit model identifiers. | Verify subscription status and discovery without inference, and report unknown metadata explicitly. [#413](https://github.com/oyvij/ants/issues/413), [#448](https://github.com/oyvij/ants/issues/448) |
+| Usage | Codex emitted token-usage notifications. Token and usage-limit semantics are unverified. | Prove total and current usage separately and report unavailable data explicitly. [#455](https://github.com/oyvij/ants/issues/455), [#460](https://github.com/oyvij/ants/issues/460) |
+| Plan events | No plan tool is invoked. | Prove native plan events or supply Ants Checklists through its tool contract. [#446](https://github.com/oyvij/ants/issues/446) |
+
+## Evidence and gates
+
+The `offline-cli` job uploads sanitized JSON lines as `offline-cli-evidence`. It records versions, stream event kinds, checked Results and files, fixture request counts, history checks, and exit status. Raw requests, credentials, trace payloads, and CLI logs stay in the disposable container. Both real scenarios produced a `done` Result for `proof.txt`, including after resume. Claude exited with status 143 after Task cancellation. Codex reported an interrupted turn and its tool processes exited before App Server shut down with status 0.
+
+The runner also verifies that each deliberately absent binary exits with a specific failure. The CI gate fixture rejects historical three-shard success, a partial dispatch, and skipped or failed proof. Existing required shard checks fail when the proof has not passed. Same-tree reuse, beta creation, stable promotion, and manually published images require all four checks. The JUnit test PATH and opt-in live tests are configured separately.

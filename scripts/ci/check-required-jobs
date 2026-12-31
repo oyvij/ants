@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Exercise the same decision used for green-tree reuse, stable promotion and manual images.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+jobs='{"jobs":[
+  {"name":"test / test (look)","conclusion":"success"},
+  {"name":"test / test (browser)","conclusion":"success"},
+  {"name":"test / test (rest)","conclusion":"success"}
+]}'
+reject() {
+    local description=$1 fixture=$2 verdict
+    verdict=$(jq -f has-required-jobs.jq <<< "$fixture")
+    if [[ "$verdict" != false ]]; then
+        echo "$description was accepted" >&2
+        exit 1
+    fi
+    echo "$description refused"
+}
+with_proof() {
+    jq --arg status "$1" '.jobs += [{"name":"offline-cli","conclusion":$status}]' <<< "$jobs"
+}
+
+reject "Historical three-job success" "$jobs"
+reject "Skipped offline proof" "$(with_proof skipped)"
+reject "Failed offline proof" "$(with_proof failure)"
+reject "Partial dispatch with offline proof" "$(with_proof success | jq 'del(.jobs[0])')"
+jq -e -f has-required-jobs.jq <<< "$(with_proof success)"
