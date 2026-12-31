@@ -4,6 +4,9 @@ Runs Processes drawn in BPMN, where each Task is an AI agent doing one job, whil
 
 This file is the glossary and nothing else.
 
+The AI provider configuration, permission and resource terms below describe the planned behavior
+in [Spec #410](https://github.com/oyvij/ants/issues/410).
+
 ## Language
 
 ### Defining work
@@ -25,7 +28,8 @@ _Avoid_: job, step, activity
 
 **Agent Task**:
 A Task an Agent carries out from its Assignment, or from the one Skill the Task names when it has no
-Assignment, using the Skills the Task allows.
+Assignment, using the Skills the Task allows. For each **AI provider** it inherits the **Agent**'s model
+and reasoning effort together or specifies its own pair.
 _Avoid_: AI task, service task
 
 **Assignment**:
@@ -55,9 +59,30 @@ One thing **Publish** refuses in a Process, such as an element Ants doesn't run,
 element; a warning is a Check that doesn't refuse.
 _Avoid_: lint, validation error, rule
 
+**AI provider**:
+Claude Code or Codex, chosen to carry out an **Agent Task**, help the user in an editor or write a progress summary.
+Each session stays with one AI provider, even when a **Run** uses both.
+_Avoid_: vendor, model, provider (on its own, easily confused with **Secret Provider**)
+
+**Provider override**:
+A choice of one **AI provider** for a **Process** and every Process it calls, or for all **Processes** and
+editor helpers in Settings. An override in Settings takes precedence, and both preserve the choices underneath.
+_Avoid_: fallback, default provider
+
+**Mixed**:
+The choice that lifts the **Provider override** where it is selected, in Settings or on a **Process**.
+A **Run** in Mixed can use one **AI provider** or both.
+_Avoid_: automatic fallback, load balancing
+
+**Diagnostics**:
+The list in Settings of configuration problems across Ants, what each one affects and where to fix it.
+_Avoid_: error log, Pre-Run check
+
 **Agent**:
-A reusable definition of who does a Task: which AI CLI it runs, which tools and Skills it may use and
-its standing instructions. Ants ships four, split by what they may touch and whose voice they speak in, never by
+A reusable definition of who does a **Task**, with a preferred **AI provider**, a model and reasoning effort for
+each **AI provider**, standing instructions, tools and **Skills**. An **Agent Task** can choose a different
+**AI provider** for the same Agent.
+Ants ships four, split by what they may touch and whose voice they speak in, never by
 job, which is the Task's: lead, engineer, proxy and librarian. A shipped Agent's Skills are its shipped ones plus
 **Your Skills**, and its tools its shipped ones plus **Your tools**.
 _Avoid_: worker, bot, ant
@@ -76,6 +101,11 @@ _Avoid_: reference file, attachment, sub-skill
 The Skills the user adds to a shipped Agent, kept apart from its shipped agent file so an update to Ants keeps
 them; Skills only, never tools, published like any Agent.
 _Avoid_: custom Skills, extra Skills, Agent overrides
+
+**Limit**:
+A restriction on what an **Agent** may use a tool for, such as the folders it can write in or the commands
+it can run. A folder Limit includes its subfolders by default and applies with either **AI provider**.
+_Avoid_: Usage limit, sandbox setting
 
 **Your tools**:
 The tools the user adds to a shipped Agent, kept apart from its shipped agent file so an update to Ants keeps them;
@@ -223,14 +253,24 @@ The steps an Agent sets itself while it works a Task, each ticked off as it goes
 _Avoid_: task list, tasks, plan
 
 **Subagent**:
-A helper an Agent's AI CLI starts inside its own session to do part of a Task; not an Agent, and
-never drawn in a Process.
+A helper an **Agent** starts within its session to carry out part of a **Task**. It uses the same **AI provider**
+and can do only what both it and the Agent may do. A Subagent is never drawn in a Process.
 _Avoid_: agent, child agent, sub-task
 
 **Usage limit**:
-How much the AI CLI's login may use in a window; an Agent Task that reaches it pauses, without the
+How much an **AI provider**'s login may use in a window. An **Agent Task** that reaches it pauses, without the
 user, and resumes after the reset.
 _Avoid_: rate limit, quota
+
+**Execution slot**:
+Room for one active **Agent Task** across all **Runs** and both **AI providers**. A queued Task or one
+waiting for the user, a login or a **Usage limit** reset holds no slot.
+_Avoid_: thread, process
+
+**Memory guard**:
+The setting that delays new AI processes when available memory is below the reserve. Existing processes
+continue, and queued work can start again when enough memory is available.
+_Avoid_: memory cap, Usage limit
 
 **Round**:
 One set of questions a Task asks at once, answered together by the user, an Agent or the
@@ -238,10 +278,10 @@ recommendations, after which the Task resumes its session with the answers.
 _Avoid_: batch, questionnaire, YOLO
 
 **Permission request**:
-A tool call claude refused an Agent, waiting for the user: Always allow adds a Limit to the Agent's
-tools (to Your tools on a shipped Agent), Allow for this Task to that Task's launches only, and Don't allow
-refuses it; the session resumes with the choice. A refusal by a deny rule Ants adds is no Permission request:
-no allow can help it, so the Agent goes on.
+An **Agent**'s request for access the user can grant when it cannot complete its **Assignment** with its
+current permissions. **Always allow** adds a **Limit** to the **Agent** for both **AI providers** (to **Your tools**
+on a shipped Agent), **Allow for this Task** applies only to that **Task**, and **Don't allow** refuses the
+request for the rest of that Task.
 _Avoid_: approval, prompt, permission prompt
 
 **Answer History**:
