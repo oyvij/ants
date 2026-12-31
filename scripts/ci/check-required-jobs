@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
 # Exercise the same decision used for green-tree reuse, stable promotion and manual images.
 set -euo pipefail
+if [[ "${1:-}" == --help ]]; then
+    echo "Usage: $0 (checks positive and negative CI evidence fixtures)"
+    exit 0
+fi
 cd "$(dirname "$0")"
 
-jobs='{"jobs":[
-  {"name":"test / test (look)","conclusion":"success"},
-  {"name":"test / test (browser)","conclusion":"success"},
-  {"name":"test / test (rest)","conclusion":"success"}
-]}'
+jobs='[{"jobs":[
+  {"name":"test / test (look)","conclusion":"success","run_attempt":1},
+  {"name":"test / test (browser)","conclusion":"success","run_attempt":1},
+  {"name":"test / test (rest)","conclusion":"success","run_attempt":1}
+]}]'
+tree=0123456789abcdef0123456789abcdef01234567
 reject() {
     local description=$1 fixture=$2 verdict
-    verdict=$(jq -f has-required-jobs.jq <<< "$fixture")
+    verdict=$(jq --arg tree "$tree" -f has-required-jobs.jq <<< "$fixture")
     if [[ "$verdict" != false ]]; then
         echo "$description was accepted" >&2
         exit 1
@@ -18,11 +23,19 @@ reject() {
     echo "$description refused"
 }
 with_proof() {
-    jq --arg status "$1" '.jobs += [{"name":"offline-cli","conclusion":$status}]' <<< "$jobs"
+    jq --arg status "$1" --arg name "Prove both real CLIs (tree ${2:-$tree})" \
+        '.[0].jobs += [{"name":"offline-cli","conclusion":$status,"run_attempt":1,"steps":[{"name":$name,"conclusion":$status}]}]' <<< "$jobs"
 }
 
 reject "Historical three-job success" "$jobs"
 reject "Skipped offline proof" "$(with_proof skipped)"
 reject "Failed offline proof" "$(with_proof failure)"
-reject "Partial dispatch with offline proof" "$(with_proof success | jq 'del(.jobs[0])')"
-jq -e -f has-required-jobs.jq <<< "$(with_proof success)"
+reject "Partial dispatch with offline proof" "$(with_proof success | jq 'del(.[0].jobs[0])')"
+reject "Proof of another tree" "$(with_proof success another-tree)"
+reject "Skipped proof step in a successful job" "$(with_proof success | jq '.[0].jobs[-1].steps[0].conclusion = "skipped"')"
+reject "Failed rerun replacing a successful proof" "$(with_proof success | jq '
+    . + [{"jobs":[(.[0].jobs[-1] | .run_attempt = 2 | .conclusion = "failure")]}]')"
+jq -e --arg tree "$tree" -f has-required-jobs.jq <<< "$(with_proof success)"
+jq -e --arg tree "$tree" -f has-required-jobs.jq <<< "$(with_proof success | jq '
+    .[0].jobs[0].conclusion = "failure"
+    | . + [{"jobs":[(.[0].jobs[0] | .run_attempt = 2 | .conclusion = "success")]}]')"

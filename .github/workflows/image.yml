@@ -9,6 +9,9 @@ on:
       version:
         type: string
         required: true
+      source-sha:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       version:
@@ -24,9 +27,9 @@ jobs:
       contents: read
       packages: write
     steps:
-      - if: github.event_name == 'workflow_dispatch' && github.workflow == 'image'
+      - if: inputs.source-sha == ''
         uses: actions/checkout@v7
-      - if: github.event_name == 'workflow_dispatch' && github.workflow == 'image'
+      - if: inputs.source-sha == ''
         name: Require CI evidence for the release tree
         env:
           GH_TOKEN: ${{ github.token }}
@@ -42,7 +45,7 @@ jobs:
           echo "PROVEN_SHA=$sha" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.PROVEN_SHA || format('v{0}', inputs.version) }}
+          ref: ${{ inputs.source-sha || env.PROVEN_SHA }}
       - uses: actions/setup-java@v6
         with:
           distribution: temurin

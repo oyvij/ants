@@ -55,14 +55,18 @@ jobs:
       - name: Verify CI refuses incomplete evidence
         shell: bash
         run: scripts/ci/check-required-jobs | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Prove both real CLIs
+      - id: source
         run: |
-          set -o pipefail
+          tree=$(git rev-parse 'HEAD^{tree}')
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+      - name: Prove both real CLIs (tree ${{ steps.source.outputs.tree }})
+        shell: bash
+        run: |
           scripts/offline-cli/run | tee offline-cli.jsonl
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: offline-cli-evidence
+          name: offline-cli-evidence-${{ github.run_attempt }}
           path: offline-cli.jsonl
           if-no-files-found: ignore
 
@@ -109,7 +113,9 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
-        run: gh release create "v$VERSION" build/dist/* install.sh --target "$GITHUB_SHA" --title "Ants $VERSION" --generate-notes --prerelease
+        run: |
+          git push origin "$GITHUB_SHA:refs/tags/v$VERSION"
+          gh release create "v$VERSION" build/dist/* install.sh --verify-tag --title "Ants $VERSION" --generate-notes --prerelease
 
   image:
     needs: [version, prerelease]
@@ -121,3 +127,4 @@ jobs:
     uses: ./.github/workflows/image.yml
     with:
       version: ${{ needs.version.outputs.version }}
+      source-sha: ${{ github.sha }}

@@ -14,6 +14,7 @@ class Endpoint:
     def __init__(self, proof):
         self.proof = proof
         self.failure = None
+        endpoint = self
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *_):
@@ -32,7 +33,7 @@ class Endpoint:
                     credential = "ants-synthetic" if claude else "Bearer ants-synthetic"
                     if urlsplit(self.path).path != path or self.headers.get(key) != credential:
                         raise FixtureError("unexpected fixture route or credential")
-                    events = proof.endpoint.reply(request)
+                    events = endpoint.reply(request)
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream")
                     self.end_headers()
@@ -42,7 +43,7 @@ class Endpoint:
                 except (FixtureError, ValueError, KeyError, TypeError, OSError) as error:
                     # Errors are fixed labels. Never print request bodies, headers or raw CLI output.
                     detail = str(error) if isinstance(error, FixtureError) else type(error).__name__
-                    proof.endpoint.failure = f"{proof.endpoint.phase}: fixture rejected request ({detail})"
+                    endpoint.failure = f"{endpoint.phase}: fixture rejected request ({detail})"
                     if not self.wfile.closed:
                         self.close_connection = True
 
