@@ -10,6 +10,15 @@
 # `not` is refused, as codex's strict mode refuses it.
 dir=$(cd "$(dirname "$0")" && pwd)
 if [ "$1" = --version ]; then cat "$dir/version" 2>/dev/null || echo 'codex-cli 0.180.0'; exit 0; fi
+if [ "$1 $2" = "login status" ]; then
+    if [ ! -f "$CODEX_HOME/account-status.json" ]; then echo 'Not logged in' >&2; exit 1; fi
+    if grep -q '"type":"apiKey"' "$CODEX_HOME/account-status.json"; then
+        echo 'API key configured - fixture-secret' >&2
+    else
+        echo 'Logged in using ChatGPT' >&2
+    fi
+    exit 0
+fi
 for arg; do
     if [ "$arg" = app-server ]; then
         printf '%s\n' "$CODEX_HOME" >> "$dir/status-homes"

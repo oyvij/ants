@@ -52,8 +52,34 @@ if (settingsForm) {
     document.addEventListener('click', event => {
         if (event.target.closest('[data-add], [data-remove]')) showBar();
     });
+    settingsForm.addEventListener('submit', async event => {
+        const button = event.submitter;
+        const cli = button?.dataset.subscriptionCheck;
+        if (!cli) return;
+        event.preventDefault();
+        const card = document.getElementById(`subscription-${cli}`);
+        const status = card.querySelector('[role=status]');
+        const csrf = settingsForm.querySelector('input[name=_csrf]');
+        button.disabled = true;
+        status.textContent = 'Checking login…';
+        try {
+            const response = await fetch('/settings/check-login', {
+                method: 'POST',
+                body: new URLSearchParams({ cli, [csrf.name]: csrf.value }),
+            });
+            const html = new DOMParser().parseFromString(await response.text(), 'text/html');
+            const result = html.getElementById(card.id);
+            if (!response.ok || !result) throw new Error('Missing subscription status');
+            card.replaceWith(result);
+            result.querySelector('[data-subscription-check]').focus();
+        } catch {
+            status.textContent = 'Could not check login. Try again.';
+        } finally {
+            button.disabled = false;
+        }
+    });
     settingsForm.addEventListener('submit', event => {
-        if (event.submitter?.hasAttribute('formaction')) return;
+        if (event.defaultPrevented || event.submitter?.hasAttribute('formaction')) return;
         submitting = true;
         sessionStorage.setItem(baselineKey, baseline);
     });

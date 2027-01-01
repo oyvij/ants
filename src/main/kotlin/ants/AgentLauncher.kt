@@ -938,15 +938,19 @@ class AgentLauncher(
         if (word.startsWith("~/")) Settings.expand(word).toString() else word
     }
 
+    internal fun cliHome(cli: String): Path = home.resolve(cli).toAbsolutePath().normalize()
+
     /** The CLI's command prefix with [args], in [workspace], on the narrowed environment. */
-    fun cli(cli: String, workspace: Path, args: List<String>): ProcessBuilder = ProcessBuilder(cliCommand(cli) + args)
+    fun cli(cli: String, workspace: Path, args: List<String>, createCliHome: Boolean = true): ProcessBuilder = ProcessBuilder(cliCommand(cli) + args)
         .directory(workspace.toFile())
         .apply {
             environment().keys.retainAll(settings.env(cli).toSet())
             environment() -= AUTH_ENV // use only the provider’s Ants subscription
-            environment() += if (cli == "codex") mapOf("CODEX_HOME" to home.resolve("codex").createDirectories().toString()) // codex refuses one that isn't there
+            environment() += if (cli == "codex") mapOf("CODEX_HOME" to cliHome(cli).also {
+                if (createCliHome) it.createDirectories() // Codex refuses a home that doesn't exist
+            }.toString())
             else mapOf(
-                "CLAUDE_CONFIG_DIR" to home.resolve("claude").toString(),
+                "CLAUDE_CONFIG_DIR" to cliHome(cli).toString(),
                 "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" to "1",
                 "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH" to settings.subagentDepth().toString(),
             )

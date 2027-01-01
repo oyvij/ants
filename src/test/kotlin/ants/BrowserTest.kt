@@ -2899,6 +2899,7 @@ class BrowserTest : AntsTest() {
         val claudeLogin = home.resolve("claude/auth-status.json")
         val signedIn = claudeLogin.readText()
         val codexLogin = home.resolve("codex/account-status.json")
+        val codexSignedIn = codexLogin.readText()
         for ((width, signedInCli) in listOf(1280 to "codex", 390 to "claude")) {
             page.setViewportSize(width, 900)
             if (signedInCli == "codex") claudeLogin.deleteIfExists() else {
@@ -2910,11 +2911,19 @@ class BrowserTest : AntsTest() {
             val repair = page.locator("#subscription-${if (signedInCli == "codex") "claude" else "codex"}")
             assertThat(ready.locator(".p-ready")).hasText("Logged in")
             assertThat(repair.locator(".p-failed")).hasText("Not logged in")
-            repair.getByRole(AriaRole.BUTTON, Locator.GetByRoleOptions().setName("Check login")).click()
+            val checkLogin = repair.getByRole(AriaRole.BUTTON, Locator.GetByRoleOptions().setName("Check login"))
+            checkLogin.click()
+            assertThat(repair.locator("[role=status]")).hasText("Login checked.")
             assertThat(ready.locator(".p-ready")).hasText("Logged in")
             assertThat(repair.locator(".p-failed")).hasText("Not logged in")
             assertNoSidewaysScroll()
-            page.screenshot("subscriptions/$width")
+            page.screenshot("subscriptions/$width-signed-out")
+
+            if (signedInCli == "codex") claudeLogin.writeText(signedIn) else codexLogin.writeText(codexSignedIn)
+            checkLogin.click()
+            assertThat(repair.locator(".p-ready")).hasText("Logged in")
+            assertThat(ready.locator(".p-ready")).hasText("Logged in")
+            page.screenshot("subscriptions/$width-repaired")
         }
     }
 
@@ -5934,8 +5943,11 @@ class BrowserTest : AntsTest() {
         folders.getByText("Remove").first().click()
         folders.getByText("＋ Add folder").click()
         folders.locator("input[name=agent-folders]:visible").fill("/tmp/b")
-        page.locator(".cmd button").click()
-        assertThat(page.locator(".cmd button")).hasText("Copied")
+        for (cli in Settings.AI_CLIS) {
+            val copy = page.locator("#subscription-$cli .cmd button")
+            copy.click()
+            assertThat(copy).hasText("Copied")
+        }
         page.locator(".ph button.primary").click()
         eventually {
             val saved = org.yaml.snakeyaml.Yaml().load<Map<*, *>>(home.resolve("settings.yaml").readText())

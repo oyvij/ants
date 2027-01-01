@@ -6,6 +6,7 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.time.Clock
 import java.time.Instant
@@ -33,12 +34,12 @@ class Subscriptions(
 
     fun check(cli: String): Subscription {
         val codex = cli == "codex"
-        val folder = home.resolve(cli).toAbsolutePath().normalize()
+        val folder = launcher.cliHome(cli)
         val name = if (codex) "Codex" else "Claude Code"
         val minimum = if (codex) listOf(0, 180, 0) else listOf(2, 1, 358)
-        val versionProbe = launcher.cli(cli, home, listOf("--version"))
+        val versionProbe = launcher.cli(cli, home, listOf("--version"), createCliHome = false)
         val entry = versionProbe.command().first()
-        val path = versionProbe.environment()["PATH"]
+        val path = System.getenv("PATH")
         val cliCommand = versionProbe.command().dropLast(1)
         val binary = cliCommand.firstOrNull { it.substringAfterLast('/') == cli || it == settings.path(cli) } ?: entry
         val commandPath = resolve(entry, path)
@@ -52,7 +53,9 @@ class Subscriptions(
             found.zip(minimum).firstOrNull { (actual, required) -> actual != required }
                 ?.let { (actual, required) -> actual > required } ?: true
         } == true
-        val metadata = if (!compatible) null else if (codex) codexAccount(folder) else claudeAccount(folder)
+        val metadata = if (!compatible) null else runCatching {
+            if (codex) codexAccount(folder) else claudeAccount(folder)
+        }.getOrNull()
         val installation = when {
             version != null -> "Installed"
             commandPath == null || executable == null -> "CLI not found"
@@ -61,7 +64,7 @@ class Subscriptions(
         val features = when {
             !compatible -> "Requires $name ${minimum.joinToString(".")} or later"
             metadata == null -> if (codex) "App Server account status unavailable" else "CLI authentication status unavailable"
-            else -> if (codex) "App Server · account status" else "Streaming JSON · CLI authentication status"
+            else -> metadata.feature
         }
         val auth = metadata?.auth ?: SubscriptionAuth.UNKNOWN
         val usage = if (!codex && auth == SubscriptionAuth.SUBSCRIPTION) claudeUsage() else emptyList()
@@ -82,14 +85,19 @@ class Subscriptions(
     fun repair(cli: String, container: String?): String {
         val codex = cli == "codex"
         val variable = if (codex) "CODEX_HOME" else "CLAUDE_CONFIG_DIR"
-        val folder = home.resolve(cli).toAbsolutePath().normalize()
+        val folder = launcher.cliHome(cli)
         val args = if (codex) listOf("login", "--device-auth") else listOf("auth", "login", "--claudeai")
-        val command = launcher.cliCommand(cli) + args
+        val configured = launcher.cliCommand(cli)
+        val command = configured.firstOrNull()?.let { entry ->
+            val executable = resolve(entry, System.getenv("PATH"))?.toString() ?: entry
+            listOf(executable) + configured.drop(1) + args
+        }.orEmpty()
         val env = settings.env(cli).distinct().filter { it !in AgentLauncher.AUTH_ENV && ENV_NAME.matches(it) }
         val invocation = (listOf("env", "-i") + env.map { "$it=\"\${$it-}\"" } +
             shellQuoted("$variable=$folder") + command.map(::shellQuoted)).joinToString(" ")
         val script = "cd ${shellQuoted(home.toAbsolutePath().toString())} && mkdir -p ${shellQuoted(folder.toString())} && $invocation"
-        return if (container == null) script else "docker exec -it ${shellQuoted(container)} sh -c ${shellQuoted(script)}"
+        val shell = "sh -c ${shellQuoted(script)}"
+        return if (container == null) shell else "docker exec -it ${shellQuoted(container)} $shell"
     }
 
     private fun claudeAccount(folder: Path): Account? =
@@ -112,15 +120,25 @@ class Subscriptions(
                 method != "claude.ai" -> SubscriptionAuth.UNKNOWN
                 plan in setOf("free", "none", "api") -> SubscriptionAuth.UNSUPPORTED
                 plan !in CLAUDE_PLANS -> SubscriptionAuth.UNKNOWN
-                expired(status.path("loginExpiresAt")) -> SubscriptionAuth.EXPIRED
+                expired(status.path("loginExpiresAt")) || expired(claudeStoredExpiry(folder)) -> SubscriptionAuth.EXPIRED
                 else -> SubscriptionAuth.SUBSCRIPTION
             }
-            Account(auth, plan.takeIf { auth == SubscriptionAuth.SUBSCRIPTION })
+            Account(auth, plan.takeIf { auth == SubscriptionAuth.SUBSCRIPTION }, "Streaming JSON · CLI authentication status")
         }
 
     private fun codexAccount(folder: Path): Account? {
+        // The standalone command identifies API-key billing before the server can start background work.
+        val usesKey = probe(launcher.cli("codex", home, listOf("login", "status")).redirectErrorStream(true)) { process ->
+            process.outputStream.close()
+            val apiKey = process.inputReader().readLines().any { it.startsWith("API key configured") }
+            process.waitFor() == 0 && apiKey
+        }
+        if (usesKey == true) return Account(SubscriptionAuth.UNSUPPORTED, null, "CLI authentication status")
+
         val args = listOf("-c", "check_for_update_on_startup=false", "-c", "features.plugins=false",
-            "-c", "features.daemon_updates=false", "app-server", "--listen", "stdio://")
+            "-c", "features.daemon_updates=false", "-c", "features.daemon_auto_start=false",
+            "-c", "features.remote_plugin=false", "-c", "analytics.enabled=false", "-c", "feedback.enabled=false",
+            "app-server", "--listen", "stdio://")
         return probe(launcher.cli("codex", home, args)) { process ->
             val output = process.inputReader()
             val input = process.outputWriter()
@@ -151,14 +169,25 @@ class Subscriptions(
                 plan !in CODEX_PLANS -> SubscriptionAuth.UNKNOWN
                 else -> SubscriptionAuth.SUBSCRIPTION
             }
-            Account(auth, plan.takeIf { auth == SubscriptionAuth.SUBSCRIPTION })
+            Account(auth, plan.takeIf { auth == SubscriptionAuth.SUBSCRIPTION }, "App Server · account status")
         }
     }
 
-    private fun expired(value: JsonNode): Boolean = when {
+    /** Claude's Linux credential store has the expiry even when auth status leaves loginExpiresAt null. */
+    private fun claudeStoredExpiry(folder: Path): JsonNode? {
+        val credentials = folder.resolve(".credentials.json")
+        if (Files.notExists(credentials, NOFOLLOW_LINKS)) return null
+        check(Files.isRegularFile(credentials, NOFOLLOW_LINKS) && Files.size(credentials) <= 1024 * 1024)
+        return Files.newInputStream(credentials, NOFOLLOW_LINKS).use {
+            json.readTree(it).path("claudeAiOauth").path("expiresAt")
+        }
+    }
+
+    private fun expired(value: JsonNode?): Boolean = when {
+        value == null || value.isNull || value.isMissingNode -> false
         value.isNumber -> value.asLong() <= if (value.asLong() > 10_000_000_000L) clock.millis() else clock.instant().epochSecond
         value.isString -> runCatching { !Instant.parse(value.stringValue()).isAfter(clock.instant()) }.getOrDefault(true)
-        else -> false
+        else -> true
     }
 
     private fun matchesHome(value: JsonNode, folder: Path): Boolean =
@@ -211,7 +240,7 @@ class Subscriptions(
     private fun shellQuoted(word: String) =
         if (Regex("""^[\w/.,:@%+=-]+$""").matches(word)) word else "'" + word.replace("'", "'\\''") + "'"
 
-    private data class Account(val auth: SubscriptionAuth, val plan: String?)
+    private data class Account(val auth: SubscriptionAuth, val plan: String?, val feature: String)
 
     private companion object {
         val CODEX_VERSION = Regex("""codex-cli (\d+)\.(\d+)\.(\d+)""")

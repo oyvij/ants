@@ -36,6 +36,7 @@ class SettingsPage(
     private val store: SecretStore,
 ) {
     private val port get() = server.webServer?.port
+    private val container get() = if (updates.docker) System.getenv("HOSTNAME") ?: "ants" else null
 
     @GetMapping("/settings")
     fun page(model: Model) = show(model, SettingsForm.of(settings, store))
@@ -67,6 +68,15 @@ class SettingsPage(
                 "redirect:/settings"
             }
         }
+    }
+
+    @PostMapping("/settings/check-login")
+    fun checkLogin(@RequestParam cli: String, model: Model): String {
+        if (cli !in Settings.AI_CLIS) throw ResponseStatusException(HttpStatus.NOT_FOUND)
+        model.addAttribute("subscription", subscriptions.check(cli))
+        model.addAttribute("repair", subscriptions.repair(cli, container))
+        model.addAttribute("checked", true)
+        return "subscription"
     }
 
     /** Keep open's toggle: on writes the Safe key beside ANTS_HOME, so the Safe unlocks at boot; off deletes it. On needs the Safe unlocked. */
@@ -122,7 +132,6 @@ class SettingsPage(
         model.addAttribute("passwordFromEnv", settings.passwordFromEnv)
         model.addAttribute("keepOpen", store.keepOpen)
         model.addAttribute("keyFile", store.keyFile.toString())
-        val container = if (updates.docker) System.getenv("HOSTNAME") ?: "ants" else null
         model.addAttribute("subscriptions", Settings.AI_CLIS.map { cli ->
             (checked?.takeIf { it.cli == cli } ?: subscriptions.check(cli)) to subscriptions.repair(cli, container)
         })

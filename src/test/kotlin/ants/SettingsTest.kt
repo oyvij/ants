@@ -648,9 +648,34 @@ class SettingsTest : AntsTest() {
 
         codexStatus.writeText("null")
         assertContains(card(page(), "codex"), "App Server account status unavailable")
+        codex.dir.resolve("version").writeText("codex-cli 0.100.0\n")
+        assertContains(card(page(), "codex"), "Requires Codex 0.180.0")
+        codex.dir.resolve("version").deleteIfExists()
+        codexStatus.writeText("""{"account":{"type":"chatgpt","planType":"plus"},"requiresOpenaiAuth":true}""")
+        val otherChecks = claude.dir.resolve("status-homes").readText()
+        val rechecked = browser.post("/settings/check-login", mapOf("cli" to "codex")).body
+        assertContains(rechecked, "Logged in")
+        assertEquals(otherChecks, claude.dir.resolve("status-homes").readText())
+
+        val codexFolder = home.resolve("codex")
+        val parkedFolder = home.resolve("codex-test-parked")
+        Files.move(codexFolder, parkedFolder)
+        try {
+            codexFolder.writeText("Former directory")
+            val failedHome = page()
+            assertContains(card(failedHome, "codex"), "App Server account status unavailable")
+            assertContains(card(failedHome, "claude"), "Logged in")
+        } finally {
+            codexFolder.deleteIfExists()
+            Files.move(parkedFolder, codexFolder)
+        }
+
+        claude.command.deleteIfExists()
+        assertContains(card(page(), "claude"), "CLI not found")
+        assertContains(card(page(), "codex"), "Logged in")
         codex.command.deleteIfExists()
         assertContains(card(page(), "codex"), "CLI not found")
-        assertContains(card(page(), "claude"), "Logged in")
+        assertContains(page(), "Set up a CLI")
         assertEquals(emptyList(), claude.launchLog())
         assertTrue(codex.dir.resolve("status-requests").readText().lineSequence().filter(String::isNotEmpty).all {
             listOf("initialize", "initialized", "account/read").any { method -> "\"method\":\"$method\"" in it }
@@ -667,9 +692,16 @@ class SettingsTest : AntsTest() {
         val status = folder.resolve("auth-status.json")
         status.writeText("""{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max","configDirectory":"${System.getProperty("user.home")}/.claude"}""")
         assertContains(browser.get("/settings").body, "Login status unknown")
-        status.writeText("""{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max","configDirectory":"$folder","loginExpiresAt":"2020-01-01T00:00:00Z"}""")
-        page = browser.get("/settings").body
-        assertContains(page, "Login expired")
+        status.writeText("""{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max","configDirectory":"$folder","loginExpiresAt":null}""")
+        val credentials = folder.resolve(".credentials.json")
+        try {
+            credentials.writeText("""{"claudeAiOauth":{"accessToken":"fixture-secret","expiresAt":1577836800000}}""")
+            page = browser.get("/settings").body
+            assertContains(page, "Login expired")
+            assertFalse("fixture-secret" in page)
+        } finally {
+            credentials.deleteIfExists()
+        }
     }
 
     @Test
@@ -678,8 +710,10 @@ class SettingsTest : AntsTest() {
         home.resolve("agents").createDirectories().resolve("writer.md").writeText("---\nskills: draft\n---\nWrite plainly.\n")
         home.resolve("skills/draft").createDirectories().resolve("SKILL.md").writeText("---\nname: draft\ndescription: Drafts.\n---\nDraft.\n")
         home.resolve("skills/draft/result.schema.json").deleteIfExists()
+        val reset5h = clock.instant().minusSeconds(60).epochSecond
+        val reset7d = clock.instant().plusSeconds(3600).epochSecond
         fun limit(fiveHour: Double) = """{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"five_hour",""" +
-            """"unifiedWindows":{"five_hour":{"utilization":$fiveHour,"resetsAt":1791732000},"seven_day":{"utilization":0.07,"resetsAt":1792162800}}}}"""
+            """"unifiedWindows":{"five_hour":{"utilization":$fiveHour,"resetsAt":$reset5h},"seven_day":{"utilization":0.07,"resetsAt":$reset7d}}}}"""
         claude.session("draft", limit(0.01), limit(0.04),
             """{"type":"result","subtype":"success","structured_output":{"outcome":"done","summary":"Drafted.","output":{}}}""")
         browser.import("agent-task.bpmn")
@@ -688,8 +722,8 @@ class SettingsTest : AntsTest() {
         val page = browser.get("/settings").body
         assertContains(page, """<span>5-hour</span><div class="track"><div class="fill" style="width:4%"></div></div><b>4%</b>""")
         assertContains(page, """<span>7-day</span><div class="track"><div class="fill" style="width:7%"></div></div><b>7%</b>""")
-        assertContains(page, "Previous window · reset ${local(1791732000)}")
-        assertContains(page, "Previous window · reset ${local(1792162800)}")
+        assertContains(page, "Previous window · reset ${local(reset5h)}")
+        assertContains(page, "Current window · reset ${local(reset7d)}")
     }
 
     private fun local(epochSecond: Long) =

@@ -42,37 +42,7 @@
 @endif
     <div class="grid2">
 @for((subscription, repair) in subscriptions)
-        <div class="card" id="subscription-${subscription.cli}">
-            <h3>${subscription.name} subscription</h3>
-            <div class="kv">
-                <span class="k">Installation</span><span>${subscription.installation}
-@if(subscription.version != null)
-                    <b>${subscription.version}</b>
-@endif
-                    <a href="${if (subscription.cli == "claude") "https://code.claude.com/docs/en/setup" else "https://learn.chatgpt.com/docs/cli"}">Install or upgrade</a></span>
-                <span class="k">Executable</span><span><code>${subscription.executable}</code></span>
-                <span class="k">Features</span><span>${subscription.features}</span>
-                <span class="k">Authentication</span><span><span class="pill ${if (subscription.startProblem == null) "p-ready" else "p-failed"}">${subscription.auth.label}</span> ${subscription.plan}</span>
-                <span class="k">Config folder</span><span><code>${subscription.folder.toString()}</code></span>
-                <span class="k">Usage</span><span>
-@if(subscription.pausedUntil != null)
-                    <div>Paused until ${subscription.pausedUntil.toString()} (UTC)</div>
-@endif
-@if(subscription.usage.isEmpty())
-                    <span class="muted small">${if (subscription.cli == "codex") "Usage windows are unavailable." else "No usage reported by an Agent Task."}</span>
-@endif
-@for(usage in subscription.usage)
-                    <div class="meter"><span>${usage.window}</span><div class="track"><div class="fill${if (usage.percent > 75) " hot" else ""}" style="width:${usage.percent}%"></div></div><b>${usage.percent}%</b></div>
-                    <div class="help">${if (usage.stale) "Previous window" else "Current window"}${if (usage.resets != null) " · reset ${usage.resets}" else ""}</div>
-@endfor
-                </span>
-            </div>
-            <div class="subsec"><b class="small">Log in or repair</b>
-                <div class="help">Run on the Ants host, including over SSH. Follow the sign-in link or instructions on a device with a browser, then press <b>Check login</b>.</div>
-                <div class="cmd"><code>${repair}</code><button type="button" data-copy>Copy</button></div>
-                <button name="action" value="login-${subscription.cli}">Check login</button>
-            </div>
-        </div>
+        @template.subscription(subscription = subscription, repair = repair)
 @endfor
     </div>
     <div class="grid2"><div class="card"><h3>Agent Tasks</h3>
