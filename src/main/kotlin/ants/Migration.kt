@@ -267,7 +267,7 @@ class Migration(
         val agents = files.filterKeys(::isAgent).mapNotNull { (path, bytes) -> runCatching { Agent(Path.of(path), bytes.decodeToString()) }.getOrNull() }
         return files.mapValues { (path, bytes) ->
             when {
-                isAgent(path) -> withAgentModelPairs(bytes.decodeToString(), beforeClaudeRemap = true).toByteArray()
+                isAgent(path) -> runCatching { withAgentModelPairs(bytes.decodeToString(), beforeClaudeRemap = true) }.getOrNull()?.toByteArray()
                 isDiagram(path) -> runCatching { parse(bytes) }.getOrNull()?.takeIf { catalogue.onNewLadder(it, agents) }?.let { serialize(it).toByteArray() }
                 else -> null
             } ?: bytes
