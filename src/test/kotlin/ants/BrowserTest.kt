@@ -5800,6 +5800,28 @@ class BrowserTest : AntsTest() {
         assertThat(level.locator("option[value='5']")).hasText("5 · gpt-5.2-codex xhigh")
     }
 
+    @Test
+    fun `the migrated Agent page shows both choices and keeps a clamped level when editing its description`() = browse {
+        val name = "migrated-level"
+        val path = "/agents/$name"
+        val source = "---\nname: $name\nlevel: 99\ntools: []\n---\nReport.\n"
+        assertEquals(path, http.upload("/agents/import", "file", "$name.md", source.toByteArray()).path)
+
+        for (width in listOf(390, 1440)) {
+            page.setViewportSize(width, 900)
+            page.navigate(url(path))
+            assertThat(page.getByText("Claude Code (preferred)")).isVisible()
+            assertThat(page.getByText("gpt-6.2-sol medium", Page.GetByTextOptions().setExact(false))).isVisible()
+            assertThat(page.locator("select[name=cli] option[value=codex]")).isDisabled()
+            assertThat(page.locator("#level")).hasValue("12")
+        }
+        page.fill("#description", "Summarizes supplied input.")
+        page.click("button[form=agent]")
+        val file = home.resolve("agents/$name.md")
+        eventually { assertEquals("Summarizes supplied input.", Agent(file).description) }
+        assertEquals(Level("opus", "max"), Agent(file).launchLevel)
+    }
+
     private fun misalignedFields() = (page.evaluate("""() => {
         const box = e => e.getBoundingClientRect()
         const content = e => { const r = box(e), s = getComputedStyle(e)
