@@ -96,25 +96,12 @@
                 <input id="name" name="name" value="${form.name}" placeholder="e.g. implementer" required pattern="[a-z0-9][a-z0-9\-]*"></div>
             <div class="fld"><label class="f" for="description">Description</label><div class="help">One line: what this Agent is for. Shown in the modeler's Agent dropdown. &nbsp;e.g. <span class="eg">Implements one ticket, test first, and commits.</span></div>
                 <input id="description" name="description" value="${form.description}" placeholder="e.g. Implements one ticket, test first, and commits."></div>
-            <div class="fld"><label class="f" for="cli">CLI</label><div class="help">Which AI CLI runs it, on Ants' own login.</div>
+            <div class="fld"><label class="f" for="cli">CLI</label><div class="help">@if(providerLocked)An existing Agent keeps its AI provider.@else Uses Ants' own login for the selected CLI.@endif</div>
                 <select id="cli" name="cli">
 @for(cli in AgentForm.CLIS)
                     <option value="${cli}" selected="${cli == form.cli}" disabled="${providerLocked && cli != form.cli}">${cli}</option>
 @endfor
                 </select>
-                @if(providerLocked)<div class="help">An existing Agent keeps its AI provider.</div>@endif
-                @if(modelPairs.isNotEmpty())
-                    <dl>
-                    @for((provider, pair) in modelPairs)
-                        <dt>${if (provider == "claude") "Claude Code" else "Codex"}${if (provider == form.cli) " (preferred)" else ""}</dt>
-                        <dd>$unsafe{ants.Transcript.inline(pair.choice.label)}${if (pair.choice.effort == null) " · CLI default effort" else ""}
-                            @if(pair.seeded) <span class="help">Seeded for review.</span>@endif
-                            !{val problem = pair.choice.problem(provider)}
-                            @if(problem != null) <span class="help">$unsafe{ants.Transcript.inline(problem)}</span>@endif
-                        </dd>
-                    @endfor
-                    </dl>
-                @endif
             </div>
             <div class="fld">
                 <fieldset data-cli="claude" disabled="${!claude}">
@@ -166,6 +153,18 @@
                     <div class="help checked">codex's model ID, as <code>codex -m</code> takes it; empty to run on its level.</div>
                 </fieldset></div>
         </div>
+        @if(modelPairs.isNotEmpty())
+            <dl>
+            @for((provider, pair) in modelPairs)
+                <dt>${if (provider == "claude") "Claude Code" else "Codex"}${if (provider == form.cli) " (preferred)" else ""}</dt>
+                <dd>$unsafe{ants.Transcript.inline(pair.choice.label)}${if (pair.choice.effort == null) " · CLI default effort" else ""}
+                    @if(pair.seeded) <span class="muted small">Seeded for review.</span>@endif
+                    !{val problem = pair.choice.problem(provider)}
+                    @if(problem != null) <span class="muted small">$unsafe{ants.Transcript.inline(problem)}</span>@endif
+                </dd>
+            @endfor
+            </dl>
+        @endif
         <div class="fld">
 @if(yours != null)
             <label class="f">Shipped Skills</label><div class="help">The Skills Ants ships this Agent with. Its Tasks may also use Your Skills.</div>
