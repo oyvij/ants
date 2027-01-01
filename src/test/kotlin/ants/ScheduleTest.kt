@@ -8,6 +8,7 @@ import org.operaton.bpm.engine.RepositoryService
 import org.operaton.bpm.engine.TaskService
 import org.springframework.beans.factory.annotation.Autowired
 import java.time.Duration
+import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -66,23 +67,22 @@ class ScheduleTest : AntsTest() {
     /** Lets the loop go round a few times, for what should not happen. */
     private fun settle() = Thread.sleep(1000)
 
-    private var halfPast = Duration.ZERO
+    private var startOffset = Duration.ZERO
 
     /**
-     * Every test starts at half past an hour, so no hourly time comes on the real clock while it settles and checks that
-     * a time doesn't run: an hour turning then is a new time, and runs.
+     * Start on a fixed Monday at half past the hour. Tests can settle before the next hourly run, and the yearly
+     * Schedule stays clear of the hourly boundary even when CI runs on New Year's Eve.
      */
     @BeforeEach
     fun startHalfPast() {
-        val now = clock.instant().atZone(clock.zone)
-        val half = now.truncatedTo(ChronoUnit.HOURS).plusMinutes(30)
-        halfPast = Duration.between(now, if (half.isAfter(now)) half else half.plusHours(1))
-        clock.offset = halfPast
+        val start = LocalDateTime.of(2026, 2, 2, 10, 30).atZone(clock.zone).toInstant()
+        startOffset = Duration.between(clock.instant(), start)
+        clock.offset = startOffset
     }
 
     /** Moves the clock to [ahead] of where the test started. */
     private fun later(ahead: Duration) {
-        clock.offset = halfPast + ahead
+        clock.offset = startOffset + ahead
     }
 
     @Autowired
