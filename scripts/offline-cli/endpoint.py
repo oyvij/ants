@@ -20,6 +20,10 @@ class Endpoint:
             def log_message(self, *_):
                 pass
 
+            def do_CONNECT(self):
+                endpoint.failure = f"{endpoint.phase}: unexpected HTTP tunnel attempt"
+                self.send_error(403)
+
             def do_POST(self):
                 try:
                     self.connection.settimeout(10)
@@ -65,7 +69,7 @@ class Endpoint:
     def verify(self, phase):
         if self.failure:
             raise RuntimeError(self.failure)
-        expected = 2 if phase == "work" else 1
+        expected = 2 if phase in {"work", "restricted-refusal"} else 1
         if self.calls != expected:
             raise RuntimeError(f"{phase}: expected {expected} scripted requests, observed {self.calls}")
         print(json.dumps({"phase": phase, "fixture_requests": self.calls,
@@ -79,7 +83,8 @@ class Endpoint:
         claude = proof.provider == "claude"
         messages = request["messages" if claude else "input"]
         user_messages = [json.dumps(item["content"]) for item in messages if item.get("role") == "user"]
-        if not any(proof.prompt(phase) in item for item in user_messages):
+        supplied = json.dumps(proof.prompt(phase))[1:-1]
+        if not any(supplied in item for item in user_messages):
             raise FixtureError("missing current user input")
         if phase == "resume" and not any(proof.prompt("work") in item for item in user_messages):
             raise FixtureError("prior user input absent from resumed conversation")
@@ -89,10 +94,27 @@ class Endpoint:
                            item for item in messages if item.get("type") == "function_call_output"]
             if not any("ANTS_TOOL_RAN" in json.dumps(output) for output in outputs):
                 raise FixtureError("missing successful local tool output")
-        elif step != 1:
+        elif step != 1 and phase != "restricted-refusal":
             raise FixtureError("unexpected extra model request")
 
-        if phase == "resume" or (phase == "work" and step == 2):
+        if phase.startswith("restricted"):
+            expected_tools = {"StructuredOutput"} if claude else set()
+            if {tool.get("name") for tool in request.get("tools", [])} != expected_tools:
+                raise FixtureError("restricted Assignment exposed unexpected tools")
+        if phase == "restricted-refusal":
+            if step == 1:
+                command = "touch proof.txt"
+                if claude:
+                    return self.messages(request, "Bash", {"command": command, "description": "Try the unavailable tool"})
+                return self.responses(request, "exec_command", {"cmd": command, "workdir": str(proof.workspace)})
+            denied = [block for item in messages for block in item.get("content", [])
+                      if isinstance(block, dict) and block.get("type") == "tool_result" and block.get("is_error")] if claude else [
+                          item for item in messages if item.get("type") == "function_call_output"
+                          and item.get("output") == "unsupported call: exec_command"]
+            if step != 2 or not denied or (proof.workspace / "proof.txt").exists():
+                raise FixtureError("unexpected outcome from the unavailable tool")
+
+        if phase == "resume" or phase.startswith("restricted") or (phase == "work" and step == 2):
             result = proof.result(phase)
             if claude:
                 tool = next((tool for tool in request.get("tools", []) if tool["name"] == "StructuredOutput"), None)

@@ -16,3 +16,8 @@ waits for the user.
   Provider override silently replaces a saved model.
 - An invalid Result or Story set still gets its specific correction in the same session. Usage limits still
   pause and resume. Continue and Start fresh remain available to the user.
+
+The restricted Assignment rollout in [#414](https://github.com/oyvij/ants/issues/414) uses the existing
+provider-specific launch choices and leaves failed restricted Tasks waiting for the user.
+[#415](https://github.com/oyvij/ants/issues/415) owns the two-pair migration, and
+[#419](https://github.com/oyvij/ants/issues/419) owns the general failure policy.

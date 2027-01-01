@@ -23,6 +23,14 @@ Each consuming Ticket must prove the native behavior or the Ants implementation 
 | Usage | Codex emitted token-usage notifications. Token and usage-limit semantics are unverified. | Prove total and current usage separately and report unavailable data explicitly. [#455](https://github.com/oyvij/ants/issues/455), [#460](https://github.com/oyvij/ants/issues/460) |
 | Plan events | No plan tool is invoked. | Prove native plan events or supply Ants Checklists through its tool contract. [#446](https://github.com/oyvij/ants/issues/446) |
 
+The restricted Assignment phase added by [#414](https://github.com/oyvij/ants/issues/414) checks the
+model-facing tool list on both pinned CLIs. Claude offers only the Result schema tool. Codex confirms
+tool isolation and offers zero tools. Both return the same typed output `{"file":"proof.txt"}` without
+creating that file. A fresh downstream process receives the first Result's typed output as input.
+The refusal phase asks for an unavailable command through the scripted model and
+checks the CLI's refusal and the absence of a file effect. These scenarios use only the loopback model
+fixture.
+
 ## Evidence and gates
 
 The `offline-cli` job uploads sanitized JSON lines as `offline-cli-evidence-<attempt>`. It records versions, stream event kinds, checked Results and files, fixture request counts, history checks, and exit status. Raw requests, credentials, trace payloads, and CLI logs stay in the disposable container. Both real scenarios produced a `done` Result for `proof.txt`, including after resume. Claude exited with status 143 after Task cancellation. Codex reported an interrupted turn and its tool processes exited before App Server shut down with status 0.

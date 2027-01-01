@@ -433,9 +433,9 @@ class Transcript(private val toolLine: (name: String, input: Map<*, *>) -> Strin
         }
 
         /** One of Ants' own lines: `launch`, `end` with how the launch ended, or `so-far` with the paragraph and its [tokens]. */
-        fun ants(subtype: String, text: String? = null, tokens: Long? = null, chip: ModelChip? = null, item: String? = null) = line(
+        fun ants(subtype: String, text: String? = null, tokens: Long? = null, chip: ModelChip? = null, item: String? = null, summaryCli: String? = null) = line(
             json.writeValueAsString(
-                listOfNotNull("type" to "ants", "subtype" to subtype, "at" to Instant.now().toString(), text?.let { "text" to it }, tokens?.let { "tokens" to it }, item?.let { "item" to it }).toMap() + chip?.fields.orEmpty(),
+                listOfNotNull("type" to "ants", "subtype" to subtype, "at" to Instant.now().toString(), text?.let { "text" to it }, tokens?.let { "tokens" to it }, item?.let { "item" to it }, summaryCli?.let { "cli" to it }).toMap() + chip?.fields.orEmpty(),
             ),
         )
     }

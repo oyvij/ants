@@ -21,6 +21,7 @@ if [ "$1 $2" = "login status" ]; then
 fi
 for arg; do
     if [ "$arg" = app-server ]; then
+        if [ -n "$ANTS_RUN" ]; then exec python3 "$dir/app-server.py" "$@"; fi
         printf '%s\n' "$CODEX_HOME" >> "$dir/status-homes"
         while IFS= read -r request; do
             printf '%s\n' "$request" >> "$dir/status-requests"

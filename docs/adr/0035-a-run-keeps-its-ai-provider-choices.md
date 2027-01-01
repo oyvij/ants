@@ -22,3 +22,8 @@ Each session belongs to one AI provider for its lifetime, including when Ants re
   effort does not freeze the user's permission decisions.
 - A new editor session follows the current Settings choice. A dialog that resumes its session keeps its original
   AI provider.
+
+Ticket [#414](https://github.com/oyvij/ants/issues/414) binds saved session ids to their Task instance, AI
+provider and adapter. Codex So far stays unavailable until its own helper lands in
+[#434](https://github.com/oyvij/ants/issues/434). The frozen Run plan is tracked in
+[#417](https://github.com/oyvij/ants/issues/417).

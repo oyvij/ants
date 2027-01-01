@@ -28,6 +28,9 @@ const val SKILLS = "ants.skills"
 const val SCRIPTS = "ants.scripts"
 /** What a Task asks its Agent to do, the job, in a few lines (ADR 0024). */
 const val ASSIGNMENT = "ants.assignment"
+
+/** Opt-in transport for a text-only Assignment without callable tools. */
+internal const val RESTRICTED_ASSIGNMENT = "ants.restricted-assignment"
 /** "true" when the flow coming back to the Task resumes its last session. */
 const val RESUME = "ants.resume"
 /** "true" when the Task gets the Vault and the Source map. */

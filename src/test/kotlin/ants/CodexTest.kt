@@ -327,6 +327,20 @@ class CodexTest : AntsTest() {
     private fun transcript(run: String) = "/runs/$run/tasks/draft/transcript"
 
     @Test
+    fun `a Codex Task's So far sends no Transcript text to Claude`() {
+        val claude = FakeClaude()
+        codexTask(claude = claude, profiles = "so-far: 1s\n")
+        codex.session("draft", started, turn,
+            """{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Codex-only working notes."}}""",
+            "wait finish", answer(), completed)
+        val run = start()
+        eventually { assertContains(browser.get(transcript(run)).body, "So far is unavailable for Codex Tasks.") }
+        assertTrue(claude.launches("so-far").isEmpty())
+        codex.release("finish")
+        eventually { assertContains(page(run), """id="state">Completed<""") }
+    }
+
+    @Test
     fun `Send to a codex Task stops its turn and resumes its session with the message, and the page says so`() {
         codexTask()
         codex.session("draft", 1, started, turn, "wait never")
@@ -394,6 +408,11 @@ class CodexTest : AntsTest() {
             entry = Regex("""href="(/notifications/[^"]+)"""").find(row)!!.groupValues[1]
         }
         assertContains(browser.get(entry).body, "Stopped by the user.")
+        val first = codex.launches("draft").single()
+        // Older Ants versions wrote only the id. Their Transcript supplies the CLI for this Task.
+        workspace(run).resolve("tasks/draft/session").writeText(first.thread)
+        val history = workspace(run).resolve("tasks/draft/transcript.jsonl")
+        history.writeText(history.readText().replace("\"cli\":\"codex\",", ""))
         browser.post(entry, mapOf("action" to "continue", "instruction" to "Go on."))
         eventually { assertContains(page(run), """id="state">Completed<""") }
         val (cut, resumed) = codex.launches("draft")
@@ -456,6 +475,7 @@ class FakeCodex {
 
     init {
         Files.copy(javaClass.getResourceAsStream("/fake-codex/codex")!!, command)
+        Files.copy(javaClass.getResourceAsStream("/fake-codex/app-server.py")!!, dir.resolve("app-server.py"))
         command.toFile().setExecutable(true)
         dir.resolve("sessions").createDirectories()
         AntsTest.home.resolve("codex").createDirectories().resolve("account-status.json")
