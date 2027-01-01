@@ -48,7 +48,8 @@ internal fun AgentLauncher.codex(
             val resume = thread?.let { listOf("resume", it) }.orEmpty()
             // codex doesn't print what it was told, so Ants writes it the way claude replays it.
             transcript.line(json.writeValueAsString(mapOf("type" to "user", "message" to mapOf("role" to "user", "content" to message))))
-            val process = cli(agent.cli, cwd, codexFlags(agent, level, schemaFile, listOfNotNull(workspace.takeIf { cwd != workspace }, vault), referencedImages(message, home)) + resume + "-").start()
+            val process = cli(agent.cli, cwd, codexFlags(agent, level, schemaFile, listOfNotNull(workspace.takeIf { cwd != workspace }, vault), referencedImages(message, home)) + resume + "-")
+                .taskIdentity(run, task.activityId, instance).start()
             clis[process] = run
             val stderr = drain(process)
             val fixes = mutableListOf<String>()

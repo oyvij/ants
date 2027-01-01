@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                  xmlns:operaton="http://operaton.org/schema/1.0/bpmn"
+                  id="definitions" targetNamespace="http://bpmn.io/schema/bpmn">
+  <bpmn:process id="assignment-parity" isExecutable="true" operaton:historyTimeToLive="180">
+    <bpmn:startEvent id="start">
+      <bpmn:extensionElements>
+        <operaton:formData>
+          <operaton:formField id="prompt" label="Batch" type="string" />
+        </operaton:formData>
+      </bpmn:extensionElements>
+    </bpmn:startEvent>
+    <bpmn:serviceTask id="plan" operaton:type="external" operaton:topic="agent">
+      <bpmn:extensionElements>
+        <operaton:properties>
+          <operaton:property name="ants.agent" value="writer" />
+          <operaton:property name="ants.assignment" value="Name the two items in the batch." />
+          <operaton:property name="ants.skills" value="" />
+          <operaton:property name="ants.result-schema" value="{&quot;type&quot;:&quot;object&quot;,&quot;properties&quot;:{&quot;items&quot;:{&quot;type&quot;:&quot;array&quot;,&quot;items&quot;:{&quot;type&quot;:&quot;string&quot;}}},&quot;required&quot;:[&quot;items&quot;]}" />
+        </operaton:properties>
+        <operaton:inputOutput>
+          <operaton:inputParameter name="batch">${prompt}</operaton:inputParameter>
+        </operaton:inputOutput>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="measure" operaton:type="external" operaton:topic="agent">
+      <bpmn:extensionElements>
+        <operaton:properties>
+          <operaton:property name="ants.agent" value="writer" />
+          <operaton:property name="ants.assignment" value="Measure this item." />
+          <operaton:property name="ants.skills" value="draft, notes" />
+          <operaton:property name="ants.result-schema" value="{&quot;type&quot;:&quot;object&quot;,&quot;properties&quot;:{&quot;size&quot;:{&quot;type&quot;:&quot;integer&quot;}},&quot;required&quot;:[&quot;size&quot;]}" />
+        </operaton:properties>
+        <operaton:inputOutput>
+          <operaton:inputParameter name="item">${item}</operaton:inputParameter>
+        </operaton:inputOutput>
+      </bpmn:extensionElements>
+      <bpmn:multiInstanceLoopCharacteristics isSequential="false" operaton:collection="${plan.output.items}" operaton:elementVariable="item" />
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="report" operaton:type="external" operaton:topic="agent">
+      <bpmn:extensionElements>
+        <operaton:properties>
+          <operaton:property name="ants.agent" value="writer" />
+          <operaton:property name="ants.assignment" value="Report the measurements." />
+          <operaton:property name="ants.skills" value="" />
+        </operaton:properties>
+        <operaton:inputOutput>
+          <operaton:inputParameter name="first">${measure[0].output.size}</operaton:inputParameter>
+          <operaton:inputParameter name="second">${measure[1].output.size}</operaton:inputParameter>
+        </operaton:inputOutput>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="end" />
+    <bpmn:sequenceFlow id="f1" sourceRef="start" targetRef="plan" />
+    <bpmn:sequenceFlow id="f2" sourceRef="plan" targetRef="measure" />
+    <bpmn:sequenceFlow id="f3" sourceRef="measure" targetRef="report" />
+    <bpmn:sequenceFlow id="f4" sourceRef="report" targetRef="end" />
+  </bpmn:process>
+</bpmn:definitions>

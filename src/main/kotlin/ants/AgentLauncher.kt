@@ -560,7 +560,7 @@ class AgentLauncher(
             val antsTools = listOfNotNull(RUN_TOOL.takeIf { allowed.isNotEmpty() }) + tools.tools.map { Mcp.CLAUDE_PREFIX + it["name"] } +
                 listOfNotNull(WidgetTools.LIST_RULE, WidgetTools.POST_RULE.takeIf { posting != null })
             cli(agent.cli, cwd, flags(agent, agentTools, level, cwd, schema, skills, skillsFolder(workspace, instance, skills), session!!, resume, mcp, antsTools, workspace, gated?.let { listOf("Write(/$it/**)", "Edit(/$it/**)") }.orEmpty()) + shared + places)
-                .apply { environment()["ANTS_TASK"] = task.activityId } // names the Task to its session; the fake claude keys on it
+                .taskIdentity(run, task.activityId, instance)
                 .start()
         }.onFailure { protectedCommands.close(token) }.getOrThrow()
         val stdin = Stdin(process.outputWriter(), name(task), home)
@@ -1040,6 +1040,13 @@ class AgentLauncher(
         private val BUILT_IN_SUBAGENTS = listOf("claude", "Explore", "general-purpose", "Plan", "statusline-setup")
         private val json = JsonMapper.shared()
     }
+}
+
+/** Name the Task consistently for the CLI command prefix and the offline CLI fixtures. */
+internal fun ProcessBuilder.taskIdentity(run: String, task: String, instance: String) = apply {
+    environment()["ANTS_RUN"] = run
+    environment()["ANTS_TASK"] = task
+    environment()["ANTS_INSTANCE"] = instance
 }
 
 /**
