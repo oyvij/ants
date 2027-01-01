@@ -1,6 +1,7 @@
 package ants
 
 import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
 import tools.jackson.databind.json.JsonMapper
 import java.nio.file.Files
 import java.nio.file.Path
@@ -18,6 +19,47 @@ import kotlin.test.assertTrue
 
 class AssignmentParityTest : AntsTest() {
     private val browser by lazy { browser().also { it.login() } }
+
+    @Autowired
+    lateinit var migration: Migration
+
+    @Test
+    fun `a migrated Claude Agent launches its original model and effort through an Assignment`() =
+        migratedAssignment("claude", "claude-sonnet-5-5", "medium")
+
+    @Test
+    fun `a migrated Codex Agent launches its original model and effort through an Assignment`() =
+        migratedAssignment("codex", "gpt-5.4", "low")
+
+    private fun migratedAssignment(provider: String, model: String, effort: String) {
+        val cli = restrictedFixture(provider)
+        val file = home.resolve("agents/writer.md")
+        file.writeText(file.readText().replace("tools: []", "tools: []\nmodel: $model"))
+        cli.ready()
+
+        fun launch(label: String): Pair<String?, String?> {
+            val run = start("assignment-parity", label)
+            val plan = AssignmentKey(run, "plan")
+            cli.session(plan, cli.result("""{"items":["a","b"]}"""))
+            for ((index, size) in listOf(12, 34).withIndex()) {
+                cli.session(AssignmentKey(run, "measure", "measure-${index + 1}"), cli.result("""{"size":$size}"""))
+            }
+            cli.session(AssignmentKey(run, "report"), cli.result("{}"))
+            completed(run)
+            assertContains(browser.get("/runs/$run/tasks/plan/transcript").body, "Assignment complete.")
+            return cli.modelAndEffort(plan)
+        }
+
+        assertEquals(model to effort, launch("before migration"))
+        migration.migrate()
+        assertContains(file.readText(), "model-pairs:")
+        assertEquals(model to effort, launch("after migration"))
+
+        file.writeText(file.readText().replace("effort: $effort", "effort: impossible"))
+        val refused = start("assignment-parity", "unsupported effort")
+        assertContains(browser.get(notification(refused)).body, "Unsupported $provider effort")
+        assertFalse(cli.launched(AssignmentKey(refused, "plan")))
+    }
 
     @Test
     fun `Claude Code passes the shipped Vault Assignment Result to its Round`() = shippedAssignment("claude")
@@ -375,6 +417,13 @@ profiles:
         fun launched(key: AssignmentKey, turn: Int = 1) = Files.exists(launch(key, turn))
 
         fun argv(key: AssignmentKey) = launch(key, 1).resolve("argv").readLines()
+
+        fun modelAndEffort(key: AssignmentKey): Pair<String?, String?> {
+            val first = launch(key, 1)
+            if (aiProvider == "claude") return flag(first, "--model") to flag(first, "--effort")
+            val request = JsonMapper.shared().readTree(first.resolve("request.json").readText())
+            return first.resolve("model").readText() to request.path("params").path("effort").asString()
+        }
 
         fun pidNumber(key: AssignmentKey, turn: Int = 1) = launch(key, turn).resolve("pid").readText().toLong()
 

@@ -113,7 +113,7 @@ class AgentsTest : AntsTest() {
         post("/agents/leveled", mapOf("name" to "leveled", "cli" to "claude", "tool.Read" to "on", "level" to "1", "instructions" to "Think hard."))
         assertEquals("---\nname: leveled\ncli: claude\ntools: Read\nlevel: 1\n---\nThink hard.\n", withoutId(agents.resolve("leveled.md")))
         assertContains(post("/agents/leveled", mapOf("name" to "leveled", "cli" to "claude", "tool.Read" to "on", "level" to "13", "instructions" to "Think hard.")).body, "A claude level is 1 to 12, not 13.")
-        assertContains(post("/agents/leveled", mapOf("name" to "leveled", "cli" to "codex", "sandbox" to "read-only", "level" to "9", "instructions" to "Think hard.")).body, "A codex level is 1 to 5, not 9.")
+        assertEquals(400, browser.post("/agents/leveled", mapOf("name" to "leveled", "cli" to "codex", "sandbox" to "read-only", "level" to "3")).status)
         post("/agents/leveled", mapOf("name" to "leveled", "cli" to "claude", "tool.Read" to "on", "level" to "", "instructions" to "Think hard."))
         assertEquals("---\nname: leveled\ncli: claude\ntools: Read\n---\nThink hard.\n", withoutId(agents.resolve("leveled.md")))
 
@@ -258,13 +258,18 @@ class AgentsTest : AntsTest() {
             assertEquals(listOf("Read", "Bash", "ProtectedCommand"), Agent(bare).tools)
             assertEquals("Build.", Agent(bare).instructions)
             assertEquals(files[bare], bare.resolveSibling("bare.md.old").readText())
-            for ((file, text) in files.filterKeys { it != bare }) assertEquals(text, file.readText(), "$file")
+            for ((file, text) in files.filterKeys { it != bare }) {
+                val before = Agent(file, text)
+                val after = Agent(file)
+                assertEquals(before.meta, after.meta - "model-pairs", "$file")
+                assertEquals(before.instructions, after.instructions, "$file")
+            }
             for ((file, text) in shipped) assertEquals(text, file.readText(), "$file")
             assertEquals(listOf("Bash", "ProtectedCommand"), Agent(agents.resolve("drafted.md"), drafts.get(DraftKind.AGENT, "a-drft01")!!.content).tools)
 
             bare.writeText(files.getValue(bare))
             migration.migrate()
-            assertEquals(files[bare], bare.readText())
+            assertEquals(listOf("Read", "Bash"), Agent(bare).tools)
         } finally {
             files.keys.forEach { it.deleteIfExists(); it.resolveSibling("${it.fileName}.old").deleteIfExists() }
             drafts.remove(DraftKind.AGENT, "a-drft01")
@@ -591,6 +596,43 @@ class AgentsTest : AntsTest() {
 
     /** Deletes the Draft-only Agent at [page], as its Delete does once confirmed, so the next test's New or Copy gets the same name. */
     private fun deleteDraft(page: String) = assertEquals("/agents", post("$page/delete", mapOf("confirm" to "on")).path)
+
+    @Test
+    fun `a migrated Agent shows its two choices and rejects a forged provider switch`() {
+        val file = agents.resolve("migrated.md")
+        file.writeText("""---
+id: a-mig415
+cli: codex
+sandbox: read-only
+tools: [Read]
+model: gpt-5.4
+model-pairs:
+  codex:
+    model: gpt-5.4
+    effort: impossible
+---
+Report.
+""")
+        migration.migrate()
+        val published = file.readText()
+        val page = get("/agents/migrated")
+        assertContains(page, "Codex (preferred)")
+        assertContains(page, "Unsupported codex effort")
+        assertContains(page, "Seeded for review")
+        val edited = mapOf("name" to "migrated", "cli" to "codex", "description" to "Updated", "sandbox" to "read-only",
+            "model" to "gpt-5.4", "instructions" to "Report.")
+        val forged = edited + ("cli" to "claude")
+        assertEquals(400, browser.autosave("/agents/migrated", forged, "0").status)
+        assertEquals(400, browser.post("/agents/migrated", forged).status)
+        assertEquals(published, file.readText())
+
+        assertEquals("/agents/migrated", post("/agents/migrated", edited).path)
+        val after = frontmatter(file.readText()).first
+        val before = frontmatter(published).first
+        assertEquals(before["model-pairs"], after["model-pairs"])
+        assertEquals(before["tools"], after["tools"])
+        assertEquals("read-only", after["sandbox"])
+    }
 
     private fun drafter(name: String) = mapOf("name" to name, "cli" to "claude", "description" to "Published.", "tool.Read" to "on", "instructions" to "Publish me.")
 

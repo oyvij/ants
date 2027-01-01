@@ -6,6 +6,8 @@
 @param draft: ants.DraftHead? = null
 @param yours: ants.YoursField? = null
 @param readOnly: Boolean
+@param providerLocked: Boolean = false
+@param modelPairs: Map<String, ants.AgentModelPair> = emptyMap()
 @param where: String? = null
 @param skills: List<ants.Skill> = emptyList()
 @param scripts: List<String> = emptyList()
@@ -97,9 +99,22 @@
             <div class="fld"><label class="f" for="cli">CLI</label><div class="help">Which AI CLI runs it, on Ants' own login.</div>
                 <select id="cli" name="cli">
 @for(cli in AgentForm.CLIS)
-                    <option value="${cli}" selected="${cli == form.cli}">${cli}</option>
+                    <option value="${cli}" selected="${cli == form.cli}" disabled="${providerLocked && cli != form.cli}">${cli}</option>
 @endfor
-                </select></div>
+                </select>
+                @if(providerLocked)<div class="help">An existing Agent keeps its AI provider.</div>@endif
+                @if(modelPairs.isNotEmpty())
+                    <dl>
+                    @for((provider, pair) in modelPairs)
+                        <dt>${if (provider == "claude") "Claude Code" else "Codex"}${if (provider == form.cli) " (preferred)" else ""}</dt>
+                        <dd>${pair.choice.label}
+                            @if(pair.seeded) <span class="help">Seeded for review.</span>@endif
+                            @if(pair.choice.problem(provider) != null) <span class="help">${pair.choice.problem(provider)}</span>@endif
+                        </dd>
+                    @endfor
+                    </dl>
+                @endif
+            </div>
             <div class="fld">
                 <fieldset data-cli="claude" disabled="${!claude}">
                     <label class="f" for="level">Level</label><div class="help">The model and effort its Tasks start on, 1 to ${ants.Level.CLAUDE.top}.</div>

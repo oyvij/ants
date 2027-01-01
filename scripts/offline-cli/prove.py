@@ -336,6 +336,7 @@ class Proof:
         return {"work": f"Write and verify the marker {self.nonce}.",
                 "resume": "Resume the previous conversation and report its file.",
                 "restricted": "Report the supplied value proof.txt using only these inputs.",
+                "restricted-migrated": "Report the supplied value proof.txt using the migrated pair.",
                 "restricted-refusal": "Report the supplied value proof.txt after the unavailable tool check.",
                 "cancel": "Start the long-running tool so it can be cancelled."}[phase]
 
@@ -459,11 +460,14 @@ enabled = false
         self.endpoint.begin(phase)
         (self.workspace / "proof.txt").unlink(missing_ok=True)
         claude = self.provider == "claude"
+        model, effort = ("claude-sonnet-5-5", "medium") if claude else ("gpt-5.4", "low")
         args = (["-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json",
-                 "--model", "claude-haiku-4-5", "--setting-sources", "", "--strict-mcp-config",
+                 "--model", model, "--effort", effort, "--setting-sources", "", "--strict-mcp-config",
                  "--mcp-config", '{"mcpServers":{}}', "--tools", "", "--permission-mode", "dontAsk",
                  "--settings", '{"disableAllHooks":true}', "--json-schema", json.dumps(self.schema)]
                 if claude else ["app-server", "--listen", "stdio://"])
+        if claude:
+            self.env["ENABLE_TOOL_SEARCH"] = "false"
         with Cli(self, [self.binary, *args], phase) as cli:
             if claude:
                 cli.send({"type": "user", "message": {"role": "user", "content": self.prompt(phase)}})
@@ -474,7 +478,7 @@ enabled = false
                 check(init.get("codexHome") == self.env["CODEX_HOME"], "restricted: unexpected Codex home")
                 cli.send({"method": "initialized"})
                 started = cli.request("thread/start", {
-                    "model": "gpt-5.4", "modelProvider": "fixture", "allowProviderModelFallback": False,
+                    "model": model, "modelProvider": "fixture", "allowProviderModelFallback": False,
                     "cwd": str(self.workspace), "sandbox": "read-only",
                     "approvalPolicy": "never", "ephemeral": True, "environments": [], "isolatedDynamicTools": True,
                     "baseInstructions": "Complete the Assignment from the supplied text. Return the requested Result.",
@@ -482,10 +486,10 @@ enabled = false
                 })
                 check(started.get("isolatedDynamicTools") is True and started.get("approvalPolicy") == "never",
                       "restricted: Codex did not confirm tool isolation")
-                check(started.get("model") == "gpt-5.4" and started.get("modelProvider") == "fixture",
+                check(started.get("model") == model and started.get("modelProvider") == "fixture",
                       "restricted: Codex did not confirm the requested fixture provider and model")
                 thread = started["thread"]["id"]
-                turn = cli.request("turn/start", {"threadId": thread, "outputSchema": self.schema, "effort": "low",
+                turn = cli.request("turn/start", {"threadId": thread, "outputSchema": self.schema, "effort": effort,
                                    "input": [{"type": "text", "text": self.prompt(phase)}]})["turn"]["id"]
                 item = cli.until(lambda e: e.get("method") == "item/completed"
                                  and e["params"]["item"]["type"] == "agentMessage", "restricted Codex Result")["params"]
@@ -498,7 +502,7 @@ enabled = false
             cli.proc.stdin.close()
             cli.wait({0})
         self.endpoint.verify(phase)
-        record(phase=phase, provider=self.provider, result=result, no_callable_tools=True,
+        record(phase=phase, provider=self.provider, model=model, effort=effort, result=result, no_callable_tools=True,
                no_file_effect=True, refused_unavailable_tool=phase == "restricted-refusal")
         return result["output"]
 
@@ -518,11 +522,13 @@ def main():
             proof.subscription_status()
             getattr(proof, args.provider)()
             proof.restricted_output = proof.restricted("restricted")
+            check(proof.restricted("restricted-migrated") == proof.restricted_output,
+                  "restricted: migrated pair produced different typed output")
             check(proof.restricted("restricted-downstream") == proof.restricted_output,
                   "restricted: downstream Task produced different typed output")
             proof.restricted("restricted-refusal")
         except RuntimeError as failure:
-            record(provider=args.provider, failure=str(failure))
+            record(provider=args.provider, failure=proof.endpoint.failure or str(failure))
             return 1
         finally:
             proof.endpoint.close()

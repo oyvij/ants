@@ -58,12 +58,15 @@ class Agent(val file: Path, text: String = file.readText(), outsideId: String? =
 
     val startLevel: Int get() = ladder.clamp(level ?: model?.let(ladder::family) ?: ladder.start)
 
-    val launchLevel: Level
+    internal val legacyLaunchLevel: Level
         get() {
             val start = ladder.at(startLevel)
             if (level != null || model == null) return start
             return start.copy(model = model)
         }
+
+    val launchLevel: Level
+        get() = if (MODEL_PAIRS in meta) modelPairs()[cli]?.choice ?: legacyLaunchLevel else legacyLaunchLevel
 
     fun launchLevel(taskLevel: Int?): Level = taskLevel?.let(ladder::at) ?: launchLevel
 

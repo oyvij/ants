@@ -111,9 +111,10 @@ class Agents(
         if (agent.cli !in AgentForm.CLIS) return list(model, "$filename runs cli ${agent.cli}, and Ants runs only ${AgentForm.CLIS.joinToString(" or ")}.")
         Agent.sandboxError(agent.cli, agent.sandbox)?.let { return list(model, "$filename: $it") }
         val form = AgentForm.of(agent)
-        val published = save(model, form.copy(kept = emptyMap<String, Any?>(), id = null), null)
+        val recognized = form.kept.filterKeys { it == MODEL_PAIRS }
+        val published = save(model, form.copy(kept = recognized, id = null), null)
         if (published !is PublishOutcome.Published) return list(model, "$filename: ${model.getAttribute("error")}")
-        form.kept.keys.takeIf { it.isNotEmpty() }?.let { Shell.toast(request, Toast("Imported ${form.name}", "Dropped the keys Ants doesn't use: ${it.joinToString(", ")}.", Toast.Kind.INFO)) }
+        (form.kept.keys - recognized.keys).takeIf { it.isNotEmpty() }?.let { Shell.toast(request, Toast("Imported ${form.name}", "Dropped the keys Ants doesn't use: ${it.joinToString(", ")}.", Toast.Kind.INFO)) }
         return published.view
     }
 
@@ -183,7 +184,21 @@ class Agents(
     }
 
     /** The page's fields as the agent file's form, keeping the frontmatter keys the form doesn't own from what the page showed. */
-    private fun pageForm(item: AgentItem, fields: Map<String, String>) = AgentForm.of(fields).copy(kept = AgentForm.of(item.shown).kept)
+    private fun pageForm(item: AgentItem, fields: Map<String, String>): AgentForm {
+        val current = AgentForm.of(item.shown)
+        val posted = AgentForm.of(fields)
+        if (providerLocked(item) && posted.cli != (item.published?.cli ?: current.cli)) {
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Changing an existing Agent's AI provider is unavailable.")
+        }
+        if (MODEL_PAIRS !in current.kept || current.level == posted.level && current.model == posted.model) {
+            return posted.copy(kept = current.kept)
+        }
+        // The legacy model editor changes only the pair for the Agent's original provider.
+        val pairs = current.kept[MODEL_PAIRS] as? Map<*, *> ?: emptyMap<Any?, Any?>()
+        return posted.copy(kept = current.kept + (MODEL_PAIRS to (pairs - current.cli)))
+    }
+
+    private fun providerLocked(item: AgentItem) = item.published != null || MODEL_PAIRS in item.shown.meta
 
     /** The form as its agent file holds it: with [id], and the Skills and Scripts it lists by their ids. */
     private fun published(form: AgentForm, id: String) =
@@ -350,6 +365,7 @@ class Agents(
         } catch (e: YAMLException) {
             throw Refused("The agent file has broken YAML: ${e.message}")
         }
+        if (agent != null && parsed.cli != agent.cli) throw Refused("Changing an existing Agent's AI provider is unavailable.")
         return redirected("error") { save(it, AgentForm.of(parsed, name = parsed.meta["name"]?.toString().orEmpty()), agent?.let(items::publishedOnly)) }
     }
 
@@ -386,6 +402,8 @@ class Agents(
         model.addAttribute("item", item?.name)
         model.addAttribute("readOnly", item?.own == false)
         model.addAttribute("draft", item?.head)
+        model.addAttribute("providerLocked", item?.let(::providerLocked) == true)
+        model.addAttribute("modelPairs", item?.shown?.takeIf { MODEL_PAIRS in it.meta || item.own == false && !catalogue.shipped(it) }?.modelPairs().orEmpty())
         model.addAttribute("yours", agent?.takeIf(yours::has)?.let(::yoursField))
         model.addAttribute("where", agent?.let { catalogue.where(it.file.parent) })
         model.addAttribute("skills", catalogue.skills().distinctBy { it.name })
@@ -470,7 +488,8 @@ data class AgentForm(
         level.toIntOrNull()?.let { meta["level"] = it }
         if (subagent) meta["ants-subagent"] = true
         meta.putAll(kept)
-        return "---\n" + yaml.dump(meta) + "---\n" + instructions.trim() + "\n"
+        val text = "---\n" + yaml.dump(meta) + "---\n" + instructions.trim() + "\n"
+        return if (MODEL_PAIRS in kept) withAgentModelPairs(text) else text
     }
 
     companion object {
@@ -574,7 +593,7 @@ data class AgentForm(
                 model = agent.model.orEmpty(),
                 subagent = agent.subagent,
                 instructions = agent.instructions,
-                kept = agent.meta.filterKeys { it !in KEYS },
+                kept = agent.meta.filterKeys { it !in KEYS || it == "tools" && agent.cli == "codex" || it == "sandbox" && agent.cli == "claude" },
                 id = agent.id,
                 scripts = agent.scripts.joinToString(", "),
                 level = agent.meta["level"]?.toString().orEmpty(),

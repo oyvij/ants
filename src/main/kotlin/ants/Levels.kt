@@ -6,6 +6,19 @@ data class Level(val model: String, val effort: String?) {
 
     val label: String get() = listOfNotNull(model, effort).joinToString(" ")
 
+    fun problem(provider: String): String? {
+        val supported = when (provider) {
+            "claude" -> setOf("low", "medium", "high", "xhigh", "max")
+            "codex" -> setOf("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent")
+            else -> return null
+        }
+        return when {
+            model.isBlank() -> "Choose a model for $provider."
+            effort != null && effort !in supported -> "Unsupported $provider effort '$effort' for $model."
+            else -> null
+        }
+    }
+
     fun option(level: Int): String = "$level · $label"
 
     companion object {

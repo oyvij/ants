@@ -18,6 +18,7 @@ import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.createParentDirectories
+import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.moveTo
@@ -177,9 +178,12 @@ class Migration(
     fun migrate() {
         val levels = home.resolve(LEVELS_MARKER)
         val remapLevels = !levels.exists()
+        // Keep the original ladder known across a crash after the historical marker has been written.
+        val pendingAgentRemap = home.resolve("migrated/agent-model-pairs-remap")
+        if (remapLevels) pendingAgentRemap.writeAtomically("")
         val remappedAt = Instant.now().truncatedTo(ChronoUnit.MILLIS)
         fun remapped(document: Document) = remapLevels && catalogue.onNewLadder(document)
-        if (remapLevels) levels.createParentDirectories().writeText("$remappedAt\n")
+        if (remapLevels) levels.writeAtomically("$remappedAt\n")
         val shipped = shippedJobs()
         val templates = home.resolve("templates").takeIf { it.exists() }?.listDirectoryEntries("*.bpmn").orEmpty().mapNotNull { file ->
             runCatching { parse(file.readBytes()) }.onFailure { log.warn("The Template $file can't be read to migrate it: ${it.message}") }.getOrNull()?.let { file to it }
@@ -224,7 +228,9 @@ class Migration(
         links(changedTemplates.map { it.first }.toSet())
         processDrafts(::remapped)
         giveBareBashProtectedCommand()
-        if (remapLevels) rewriteYourAgents(::agentOnNewLadder)
+        val remapAgentLevels = pendingAgentRemap.exists()
+        rewriteYourAgents(keepBackup = true) { withAgentModelPairs(it, remapAgentLevels).takeIf { migrated -> migrated != it } }
+        pendingAgentRemap.deleteIfExists()
     }
 
     fun levelsRemappedAt(): Instant? = home.resolve(LEVELS_MARKER).takeIf { it.exists() }?.let { Instant.parse(it.readText().trim()) }
@@ -272,21 +278,23 @@ class Migration(
     private fun giveBareBashProtectedCommand() {
         val done = home.resolve("migrated/protected-command")
         if (done.exists()) return
-        rewriteYourAgents(::withProtectedCommand)
+        rewriteYourAgents(rewritten = ::withProtectedCommand)
         done.createParentDirectories().writeText("")
     }
 
-    private fun rewriteYourAgents(rewritten: (String) -> String?) {
+    private fun rewriteYourAgents(keepBackup: Boolean = false, rewritten: (String) -> String?) {
         for (agent in catalogue.agents(withHidden = true).filter { it.file.parent == catalogue.yourAgents }) {
             val text = agent.file.readText()
             val now = rewritten(text) ?: continue
-            agent.file.resolveSibling("${agent.file.fileName}.old").writeText(text)
+            val backup = agent.file.resolveSibling("${agent.file.fileName}.old")
+            if (!keepBackup || !backup.exists()) backup.writeAtomically(text)
             agent.file.writeAtomically(now)
         }
         for (draft in drafts.all(DraftKind.AGENT)) {
             val now = rewritten(draft.content) ?: continue
             val file = drafts.file(DraftKind.AGENT, draft.id)
-            file.resolveSibling("${file.fileName}.old").writeBytes(file.readBytes())
+            val backup = file.resolveSibling("${file.fileName}.old")
+            if (!keepBackup || !backup.exists()) backup.writeAtomically(file.readText())
             drafts.save(DraftKind.AGENT, DraftPage(draft.id, draft.key, draft.name, now), DraftFrom(draft.version))
         }
     }
