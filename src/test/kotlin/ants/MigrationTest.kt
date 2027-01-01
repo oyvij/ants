@@ -151,7 +151,7 @@ class MigrationTest : AntsTest() {
         val writer = withoutPairs(home.resolve("agents/writer.md"))
         assertEquals("---\nid: ${idLine.find(writer)!!.groupValues[1]}\nname: writer\nskills: ${catalogue.skill("brief").id}\n---\nWrite plainly.\n", writer)
         assertEquals(before.getValue("agents/writer.md"), home.resolve("agents/writer.md.old").readText())
-        val plain = home.resolve("agents/plain.md").readText()
+        val plain = withoutPairs(home.resolve("agents/plain.md"))
         assertEquals("---\nid: ${idLine.find(plain)!!.groupValues[1]}\n---\nJust do it.\n", plain)
         assertEquals("plain", Agent(home.resolve("agents/plain.md")).name)
         assertEquals(before.getValue("agents/plain.md"), home.resolve("agents/plain.md.old").readText())
@@ -522,18 +522,33 @@ class MigrationTest : AntsTest() {
         val folder = home.resolve("agents")
         val converted = folder.resolve("converted.md").apply { writeText("---\nid: a-retry1\nlevel: 2\n---\nThink.\n") }
         val pending = folder.resolve("pending.md")
+        val pendingTemplate = home.resolve("templates/pending.bpmn")
+        val pinned = folder.resolve("pinned-haiku.md").apply {
+            writeText("---\nid: a-retry3\nmodel: claude-haiku-4-5-20251001\n---\nReport.\n")
+        }
+        val outside = Files.createTempDirectory("pre-remap-outside")
+        val outsideSource = "---\nlevel: 5\n---\nReport.\n"
+        val outsideFile = outside.resolve("outside-writer.md").apply { writeText(outsideSource) }
+        Files.setLastModifiedTime(outsideFile, java.nio.file.attribute.FileTime.from(java.time.Instant.parse("2026-01-01T00:00:00Z")))
+        settings(claude, "agent-folders: [$outside]\n")
         migration.migrate()
+        assertEquals(Level("claude-haiku-4-5-20251001", null), Agent(pinned).launchLevel)
+        assertEquals(Level("opus", "max"), catalogue.agent("outside-writer").launchLevel)
+        assertEquals(outsideSource, outsideFile.readText())
         val convertedText = converted.readText()
         assertEquals(Level("sonnet", "medium"), Agent(converted).launchLevel)
 
         // The old-ladder migration marker exists, but a crash left an Agent pending.
-        home.resolve("migrated/agent-model-pairs-remap").writeText("")
+        home.resolve("migrated/levels-in-progress").writeText("")
         pending.writeText("---\nid: a-retry2\nlevel: 5\n---\nThink.\n")
+        pendingTemplate.writeText(onLevel("pending", "a-retry2", 5))
+        Files.setLastModifiedTime(pendingTemplate, java.nio.file.attribute.FileTime.from(java.time.Instant.parse("2026-01-01T00:00:00Z")))
         migration.migrate()
 
         assertEquals(convertedText, converted.readText())
         assertEquals(Level("opus", "max"), Agent(pending).launchLevel)
-        assertFalse(home.resolve("migrated/agent-model-pairs-remap").exists())
+        assertEquals(12, levelOf(pendingTemplate.readText()))
+        assertFalse(home.resolve("migrated/levels-in-progress").exists())
     }
 
     @Test

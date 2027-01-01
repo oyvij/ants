@@ -190,7 +190,7 @@ class AgentsTest : AntsTest() {
                 assertContains(copy.body.replace("&#34;", "\""), shown)
             assertFalse("<fieldset disabled>" in copy.body)
             post("/agents/outsider-copy", mapOf("name" to "outsider-copy", "cli" to "claude", "description" to "From Varde.", "skills" to "tdd", "instructions" to "Look closer."))
-            assertEquals("---\nname: outsider-copy\ndescription: From Varde.\ncli: claude\nskills: k-tdd\ntools: ''\ncolor: red\n---\nLook closer.\n", withoutId(agents.resolve("outsider-copy.md")))
+            assertEquals("---\nname: outsider-copy\ndescription: From Varde.\ncli: claude\nskills: k-tdd\ntools: ''\ncolor: red\n---\nLook closer.\n", withoutId(agents.resolve("outsider-copy.md")).replace(Regex("(?ms)^model-pairs:\n.*?(?=^---)"), ""))
             assertEquals("Look around.\n", extra.resolve("outsider.md").readText().substringAfterLast("---\n"))
             val shipped = post("/agents/shipped-writer/copy", emptyMap()).path
             assertTrue(shipped.startsWith("/agents/shipped-writer-copy"), shipped)
@@ -429,7 +429,7 @@ class AgentsTest : AntsTest() {
         assertContains(imported, """value="haiku" selected""")
         assertContains(imported, ">Help out.</textarea>")
         assertContains(imported, "Dropped the keys Ants doesn't use: color, memory.")
-        assertEquals("---\nname: helper\ndescription: Helps.\ncli: claude\ntools: Grep, Read\nmodel: haiku\n---\nHelp out.\n", withoutId(agents.resolve("helper.md")))
+        assertEquals("---\nname: helper\ndescription: Helps.\ncli: claude\ntools: Grep, Read\nmodel: haiku\n---\nHelp out.\n", withoutId(agents.resolve("helper.md")).replace(Regex("(?ms)^model-pairs:\n.*?(?=^---)"), ""))
         assertContains(import("again.md", "---\nname: helper\n---\nAgain.\n"), "An Agent named helper already exists.")
 
         assertContains(import("broken.md", "---\nname: [broken\n---\nBody.\n"), "broken.md has broken YAML")

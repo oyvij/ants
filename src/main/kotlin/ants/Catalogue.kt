@@ -10,8 +10,10 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.attribute.PosixFilePermissions
+import java.time.Instant
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
+import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.nameWithoutExtension
@@ -141,8 +143,15 @@ class Catalogue(@Value("\${ants.home}") private val home: Path, private val sett
 
     fun agents(withHidden: Boolean = false): List<Agent> {
         val outside = settings.agentFolders().toSet()
+        val remappedAt = home.resolve(LEVELS_MARKER).takeIf { outside.isNotEmpty() && it.exists() }?.let { Instant.parse(it.readText().trim()) }
         return agentFolders(withHidden).filter { it.exists() }.flatMap { folder ->
-            folder.listDirectoryEntries("*.md").sorted().map { file -> if (folder in outside) Agent(file, outsideId = agentIds.of(file)) else Agent(file) }
+            folder.listDirectoryEntries("*.md").sorted().map { file ->
+                if (folder !in outside) Agent(file)
+                else {
+                    val preRemap = remappedAt != null && file.getLastModifiedTime().toInstant() < remappedAt
+                    Agent(file, withAgentModelPairs(file.readText(), preRemap), outsideId = agentIds.of(file))
+                }
+            }
         }
     }
 

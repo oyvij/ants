@@ -107,9 +107,10 @@
                     <dl>
                     @for((provider, pair) in modelPairs)
                         <dt>${if (provider == "claude") "Claude Code" else "Codex"}${if (provider == form.cli) " (preferred)" else ""}</dt>
-                        <dd>${pair.choice.label}
+                        <dd>$unsafe{ants.Transcript.inline(pair.choice.label)}${if (pair.choice.effort == null) " · CLI default effort" else ""}
                             @if(pair.seeded) <span class="help">Seeded for review.</span>@endif
-                            @if(pair.choice.problem(provider) != null) <span class="help">${pair.choice.problem(provider)}</span>@endif
+                            !{val problem = pair.choice.problem(provider)}
+                            @if(problem != null) <span class="help">$unsafe{ants.Transcript.inline(problem)}</span>@endif
                         </dd>
                     @endfor
                     </dl>

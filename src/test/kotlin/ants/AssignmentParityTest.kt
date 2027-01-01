@@ -35,7 +35,6 @@ class AssignmentParityTest : AntsTest() {
         val cli = restrictedFixture(provider)
         val file = home.resolve("agents/writer.md")
         file.writeText(file.readText().replace("tools: []", "tools: []\nmodel: $model"))
-        cli.ready()
 
         fun launch(label: String): Pair<String?, String?> {
             val run = start("assignment-parity", label)
@@ -45,7 +44,9 @@ class AssignmentParityTest : AntsTest() {
                 cli.session(AssignmentKey(run, "measure", "measure-${index + 1}"), cli.result("""{"size":$size}"""))
             }
             cli.session(AssignmentKey(run, "report"), cli.result("{}"))
+            cli.ready()
             completed(run)
+            cli.clearReady()
             assertContains(browser.get("/runs/$run/tasks/plan/transcript").body, "Assignment complete.")
             return cli.modelAndEffort(plan)
         }
@@ -385,6 +386,8 @@ profiles:
         }
 
         fun ready() = dir.resolve("assignments/ready").createFile()
+
+        fun clearReady() = dir.resolve("assignments/ready").deleteExisting()
 
         fun release(file: String) = dir.resolve(file).createFile()
 

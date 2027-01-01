@@ -5,6 +5,8 @@ import java.nio.file.Path
 internal const val MODEL_PAIRS = "model-pairs"
 private const val LEVEL_LADDER = "level-ladder"
 private const val CURRENT_CLAUDE_LADDER = "claude-12"
+private const val OLD_CLAUDE_LADDER = "claude-5"
+private const val CLI_DEFAULT_EFFORT = "cli-default"
 
 data class AgentModelPair(val choice: Level, val seeded: Boolean)
 
@@ -20,7 +22,7 @@ internal fun Agent.modelPairs(legacy: Level = legacyLaunchLevel): Map<String, Ag
             else -> Level("gpt-6.2-sol", "medium")
         }
         AgentModelPair(
-            Level(model ?: fallback.model, effort ?: fallback.effort),
+            Level(model ?: fallback.model, if (effort == CLI_DEFAULT_EFFORT) null else effort ?: fallback.effort),
             pair?.get("seeded") == true || (provider != cli && (model == null || effort == null)),
         )
     }
@@ -31,14 +33,24 @@ internal fun withAgentModelPairs(text: String, beforeClaudeRemap: Boolean = fals
     val meta = agent.meta
     val updated = LinkedHashMap<Any?, Any?>(meta)
     if (agent.cli !in AgentForm.CLIS) return text
-    val oldClaudeLevel = agent.level?.takeIf {
-        beforeClaudeRemap && agent.cli == "claude" && meta[LEVEL_LADDER] != CURRENT_CLAUDE_LADDER
+    val oldClaude = agent.cli == "claude" && when (meta[LEVEL_LADDER]) {
+        CURRENT_CLAUDE_LADDER -> false
+        OLD_CLAUDE_LADDER -> true
+        else -> beforeClaudeRemap
     }
-    val legacy = if (oldClaudeLevel != null) {
-        val level = newClaudeLevel(oldClaudeLevel.coerceAtMost(5))
-        updated["level"] = level
+    val legacy = if (oldClaude) {
         updated[LEVEL_LADDER] = CURRENT_CLAUDE_LADDER
-        agent.ladder.at(level)
+        val explicitLevel = agent.level?.takeIf { it in 1..5 }
+        if (explicitLevel != null) {
+            val level = newClaudeLevel(explicitLevel)
+            updated["level"] = level
+            agent.ladder.at(level)
+        } else {
+            updated.remove("level")
+            val model = agent.model
+            // Before the twelve-level ladder, pinned Haiku launched without an effort flag.
+            Level(model ?: "sonnet", "medium".takeUnless { model?.let(Level::familyName) == "haiku" })
+        }
     } else agent.legacyLaunchLevel
     val stored = meta[MODEL_PAIRS] as? Map<*, *>
     val pairs = LinkedHashMap<Any?, Any?>(stored.orEmpty())
@@ -46,7 +58,7 @@ internal fun withAgentModelPairs(text: String, beforeClaudeRemap: Boolean = fals
         val original = stored?.get(provider) as? Map<*, *>
         pairs[provider] = LinkedHashMap<Any?, Any?>(original.orEmpty()).apply {
             putIfAbsent("model", pair.choice.model)
-            putIfAbsent("effort", pair.choice.effort)
+            putIfAbsent("effort", pair.choice.effort ?: CLI_DEFAULT_EFFORT)
             if (pair.seeded) put("seeded", true)
         }
     }
