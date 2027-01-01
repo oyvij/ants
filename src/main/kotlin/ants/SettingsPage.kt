@@ -15,13 +15,8 @@ import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.server.ResponseStatusException
 import java.nio.file.Path
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlin.io.path.exists
 import kotlin.io.path.readText
-import kotlin.math.roundToInt
 
 /**
  * The settings page: one form over `settings.yaml`. Detect fills the form; Check login and Check now
@@ -31,7 +26,7 @@ import kotlin.math.roundToInt
 class SettingsPage(
     private val settings: Settings,
     private val encoder: PasswordEncoder,
-    private val launcher: AgentLauncher,
+    private val subscriptions: Subscriptions,
     @Value("\${ants.home}") private val home: Path,
     /** Where Ants listens, as it was started; empty is every address. */
     @Value("\${server.address:}") private val address: String,
@@ -52,9 +47,11 @@ class SettingsPage(
         val form = SettingsForm.of(params)
         model.addAttribute("posted", true)
         return when (params["action"]) {
-            "login" -> login().let { login ->
-                Shell.toast(request, if (login.loggedIn) Toast("Logged in", login.method, Toast.Kind.SUCCESS) else Toast("Not logged in", "Run the command under Log in again, then press Check login.", Toast.Kind.ERROR))
-                show(model, form)
+            "login-claude", "login-codex" -> {
+                val checked = subscriptions.check(params.getValue("action").removePrefix("login-"))
+                val kind = if (checked.startProblem == null) Toast.Kind.SUCCESS else Toast.Kind.ERROR
+                Shell.toast(request, Toast("${checked.name}: ${checked.auth.label}", checked.startProblem ?: checked.plan.orEmpty(), kind))
+                show(model, form, checked = checked)
             }
             "updates" -> Shell.toast(request, updates.checkNow()).let { show(model, form) }
             "reset-safe" -> store.reset(settings.plainPassword()).let { "redirect:/settings" }
@@ -112,7 +109,7 @@ class SettingsPage(
     private fun removalQuestion(names: List<String>) =
         if (names.size == 1) "Delete the Profile ${names.single()} and its instructions?" else "Delete the Profiles ${names.joinToString(", ")} and their instructions?"
 
-    private fun show(model: Model, form: SettingsForm, message: String? = null): String {
+    private fun show(model: Model, form: SettingsForm, message: String? = null, checked: Subscription? = null): String {
         model.addAttribute("form", form)
         // Each saved Source map's path and text, for its editor.
         model.addAttribute("maps", settings.sourceMaps().mapValues { (name, path) -> path to settings.sourceMap(name)?.takeIf { it.exists() }?.readText().orEmpty() })
@@ -125,7 +122,10 @@ class SettingsPage(
         model.addAttribute("passwordFromEnv", settings.passwordFromEnv)
         model.addAttribute("keepOpen", store.keepOpen)
         model.addAttribute("keyFile", store.keyFile.toString())
-        model.addAttribute("login", login())
+        val container = if (updates.docker) System.getenv("HOSTNAME") ?: "ants" else null
+        model.addAttribute("subscriptions", Settings.AI_CLIS.map { cli ->
+            (checked?.takeIf { it.cli == cli } ?: subscriptions.check(cli)) to subscriptions.repair(cli, container)
+        })
         model.addAttribute("home", home.toString())
         model.addAttribute("address", "${address.ifEmpty { "0.0.0.0" }}:$port")
         model.addAttribute("update", updates.current)
@@ -134,47 +134,6 @@ class SettingsPage(
         model.addAttribute("alertDevices", alerts.listed())
         model.addAttribute("safeLocked", store.locked)
         return "settings"
-    }
-
-    // Docker sets HOSTNAME to the container's ID, which `docker exec` takes.
-    private fun login() = ClaudeLogin(launcher.login(), home.resolve("claude"), launcher.usage(), if (updates.docker) System.getenv("HOSTNAME") ?: "ants" else null)
-}
-
-/**
- * Ants' own Claude login as `claude auth status` reports it, the command that logs it in, and the latest usage.
- * In Docker, [container] names Ants' container, which the command runs in: the folder is on its volume, not the host.
- */
-class ClaudeLogin(status: Map<*, *>, val folder: Path, usage: Map<*, *>, container: String? = null) {
-    val loggedIn = status["loggedIn"] == true
-
-    /** How it's logged in, such as `claude.ai, max`. */
-    val method = listOfNotNull(status["authMethod"], status["subscriptionType"]).joinToString(", ")
-
-    /** Where an API key comes from, when one is in use instead of the subscription login. */
-    val apiKeySource = status["apiKeySource"]?.toString()?.takeIf { it != "none" }
-
-    /** Run in a terminal; Ants never handles the credentials. */
-    val command = "CLAUDE_CONFIG_DIR=${shellQuoted(folder.toString())} claude auth login"
-        .let { if (container == null) it else "docker exec -it ${shellQuoted(container)} env $it" }
-
-    /** Each window claude last reported, such as the 5-hour one at 4% that resets Sun 11 Oct 19:00. */
-    val usage = listOf("five_hour" to "5-hour", "seven_day" to "7-day").mapNotNull { (key, name) ->
-        val window = usage[key] as? Map<*, *> ?: return@mapNotNull null
-        val used = (window["utilization"] as? Number ?: return@mapNotNull null).toDouble() * 100
-        val resets = (window["resetsAt"] as? Number)?.let { TIME.format(Instant.ofEpochSecond(it.toLong()).atZone(ZoneId.systemDefault())) }
-        Usage(name, used.roundToInt(), resets)
-    }
-
-    /** Such as `5-hour resets Sun 11 Oct 19:00, 7-day resets Fri 16 Oct 15:00.`, or empty. */
-    val resets = this.usage.filter { it.resets != null }.joinToString(", ", postfix = ".") { "${it.window} resets ${it.resets}" }.takeIf { it != "." }.orEmpty()
-
-    /** One usage window: its name, how much of it is used, in percent, and when it resets. */
-    data class Usage(val window: String, val percent: Int, val resets: String?)
-
-    private companion object {
-        val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE d MMM HH:mm", Locale.ENGLISH)
-
-        fun shellQuoted(word: String) = if (Regex("""^[\w/.,:@%+=-]+$""").matches(word)) word else "'" + word.replace("'", "'\\''") + "'"
     }
 }
 

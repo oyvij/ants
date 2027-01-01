@@ -920,13 +920,6 @@ class AgentLauncher(
         return (if (offered.isEmpty()) emptyList() else listOf("--agents", json.writeValueAsString(offered))) to denied
     }
 
-    /** What `claude auth status` says of Ants' own Claude login, asked the way a launch runs; empty when it can't tell. */
-    fun login(): Map<*, *> = runCatching {
-        val process = cli("claude", home, listOf("auth", "status", "--json")).start()
-        if (!process.waitFor(10, SECONDS)) process.destroyForcibly()
-        json.readValue(process.inputReader().readText(), Map::class.java)
-    }.getOrDefault(emptyMap<Any, Any>())
-
     /**
      * The latest usage claude reported: its `rate_limit_event`'s `unifiedWindows`, such as
      * `{"five_hour":{"utilization":0.04,"resetsAt":<epoch s>},"seven_day":{…}}`, utilization a fraction. Empty until a launch reports one.
@@ -941,12 +934,16 @@ class AgentLauncher(
         usageFile.writeAtomically(json.writeValueAsString(windows))
     }
 
+    internal fun cliCommand(cli: String): List<String> = settings.command(cli).map { word ->
+        if (word.startsWith("~/")) Settings.expand(word).toString() else word
+    }
+
     /** The CLI's command prefix with [args], in [workspace], on the narrowed environment. */
-    fun cli(cli: String, workspace: Path, args: List<String>): ProcessBuilder = ProcessBuilder(settings.command(cli) + args)
+    fun cli(cli: String, workspace: Path, args: List<String>): ProcessBuilder = ProcessBuilder(cliCommand(cli) + args)
         .directory(workspace.toFile())
         .apply {
             environment().keys.retainAll(settings.env(cli).toSet())
-            environment() -= PAID // never paid per token
+            environment() -= AUTH_ENV // use only the provider’s Ants subscription
             environment() += if (cli == "codex") mapOf("CODEX_HOME" to home.resolve("codex").createDirectories().toString()) // codex refuses one that isn't there
             else mapOf(
                 "CLAUDE_CONFIG_DIR" to home.resolve("claude").toString(),
@@ -1026,6 +1023,12 @@ class AgentLauncher(
         )
         /** The variables Ants strips from every environment it gives a CLI or a Protected Command, so nothing is paid per token. */
         val PAID = listOf("ANTHROPIC_API_KEY", "CLAUDE_CODE_RETRY_WATCHDOG", "OPENAI_API_KEY", "CODEX_API_KEY")
+        val AUTH_ENV = PAID + listOf(
+            "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN_FD", "CLAUDE_CODE_API_KEY_FD",
+            "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+            "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "OPENAI_BASE_URL", "CODEX_ACCESS_TOKEN",
+            "CODEX_HOME", "CLAUDE_CONFIG_DIR",
+        )
 
         /** Ants' MCP tool `run`, which runs a Protected Command ([ProtectedCommands]). */
         const val RUN_TOOL = "${Mcp.CLAUDE_PREFIX}run"

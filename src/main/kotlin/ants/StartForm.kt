@@ -40,6 +40,7 @@ class StartForm(
     private val runtime: RuntimeService,
     private val repository: RepositoryService,
     private val preRun: PreRun,
+    private val subscriptions: Subscriptions,
     private val settings: Settings,
 ) {
     /** The start-form fields of the Process version [definition], in order. */
@@ -102,15 +103,15 @@ class StartForm(
 
     /**
      * Whether each of [processes] is Ready, by key: the pre-Run check its start form opens with (its Repos fields' stored
-     * values and its Profile), side by side, asking the Claude login once for them all. Home and the Processes list stream it in.
+     * values and its Profile), side by side, checking each subscription once. Home and the Processes list stream it in.
      */
     fun ready(processes: List<ProcessDefinition>): Map<String, Boolean> {
-        val login = preRun.oneLogin()
+        val subscription = subscriptions.once()
         return Executors.newVirtualThreadPerTaskExecutor().use { threads ->
             processes.map { process ->
                 process.key to threads.submit<Boolean> {
                     val repos = fields(process).filter { it.type == FieldType.REPOS }.flatMap { it.storedRepos }
-                    preRun.reasons(process, repos, profile(process, null), login).isEmpty()
+                    preRun.reasons(process, repos, profile(process, null), subscription).isEmpty()
                 }
             }.associate { (key, ready) -> key to ready.get() }
         }

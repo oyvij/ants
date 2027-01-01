@@ -9,6 +9,27 @@
 # exits 1, as codex does; SIGTERM leaves ./launches/<skill>.<n>/killed. An `--output-schema` with `if`, `then`, `else` or
 # `not` is refused, as codex's strict mode refuses it.
 dir=$(cd "$(dirname "$0")" && pwd)
+if [ "$1" = --version ]; then cat "$dir/version" 2>/dev/null || echo 'codex-cli 0.180.0'; exit 0; fi
+for arg; do
+    if [ "$arg" = app-server ]; then
+        printf '%s\n' "$CODEX_HOME" >> "$dir/status-homes"
+        while IFS= read -r request; do
+            printf '%s\n' "$request" >> "$dir/status-requests"
+            case "$request" in
+                *'"method":"initialize"'*) printf '{"id":1,"result":{"codexHome":"%s"}}\n' "$CODEX_HOME" ;;
+                *'"method":"initialized"'*) ;;
+                *'"method":"account/read"'*'"refreshToken":false'*)
+                    if [ -f "$CODEX_HOME/account-status.json" ]; then
+                        printf '{"id":2,"result":%s}\n' "$(cat "$CODEX_HOME/account-status.json")"
+                    else
+                        echo '{"id":2,"result":{"account":null,"requiresOpenaiAuth":true}}'
+                    fi ;;
+                *) exit 2 ;;
+            esac
+        done
+        exit 0
+    fi
+done
 thread= schema= previous= mode=start
 for arg; do
     [ "$previous" = resume ] && { thread=$arg; mode=resume; }

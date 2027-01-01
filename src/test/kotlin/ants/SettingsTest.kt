@@ -596,55 +596,85 @@ class SettingsTest : AntsTest() {
         assertEquals("/", browser().login("by-hand").path)
     }
 
-    /** A fake claude as the command; its `auth status` answers [status] when it's in Ants' Claude config folder. */
+    /** A fake Claude with independent status in Ants' config folder. */
     private fun fakeClaude(status: String? = null) = FakeClaude().also { claude ->
         file.writeText("claude:\n  command: [${claude.command}]\n$vault")
-        home.resolve("claude").createDirectories().resolve("auth-status.json").run { if (status != null) writeText(status) else deleteIfExists() }
+        val folder = home.resolve("claude").createDirectories()
+        folder.resolve("auth-status.json").run {
+            if (status == null) deleteIfExists()
+            else writeText(status.dropLast(1) + ""","configDirectory":"$folder"}""")
+        }
     }
 
     @Test
-    fun `settings shows logged in or not, and the exact login command`() {
-        fakeClaude()
-        val command = "<code>CLAUDE_CONFIG_DIR=${home.resolve("claude")} claude auth login</code>"
-        assertContains(browser.get("/settings").body, """<span class="pill p-failed">Not logged in</span>""")
-        assertContains(browser.get("/settings").body, command)
+    fun `each provider reports installation capability and login independently`() {
+        val claude = fakeClaude()
+        val codex = FakeCodex()
+        val prefix = executable("wrap-cli").apply { writeText("#!/bin/sh\nexec \"\$@\"\n") }
+        file.writeText("""
+            claude:
+              path: ${claude.command}
+            codex:
+              path: ${codex.command}
+              command: [$prefix, ${codex.command}]
+              env: [PATH, HOME, OPENAI_API_KEY]
+        """.trimIndent() + "\n" + vault)
+        fun card(page: String, cli: String) = page.substringAfter("id=\"subscription-$cli\"").substringBefore("name=\"action\" value=\"login-$cli\"")
+        fun page() = browser.get("/settings").body
+        val initial = page()
+        assertContains(card(initial, "claude"), "Not logged in")
+        assertContains(card(initial, "codex"), "Logged in")
+        assertContains(card(initial, "codex"), "0.180.0")
+        assertContains(card(initial, "codex"), "CODEX_HOME=${home.resolve("codex")} $prefix ${codex.command} login --device-auth")
+        assertFalse("OPENAI_API_KEY" in card(initial, "codex").substringAfter("<div class=\"cmd\""))
+        assertContains(card(initial, "claude"), "CLAUDE_CONFIG_DIR=${home.resolve("claude")} ${claude.command} auth login --claudeai")
 
-        fakeClaude("""{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}""")
-        val page = browser.get("/settings").body
-        assertContains(page, """<span class="pill p-ready">Logged in</span> claude.ai, max""")
-        assertContains(page, command)
-        assertFalse("API key" in page)
+        claude.dir.resolve("version").writeText("2.1.0 (Claude Code)\n")
+        assertContains(card(page(), "claude"), "Requires Claude Code 2.1.358")
+        claude.dir.resolve("version").deleteIfExists()
+        val claudeStatus = home.resolve("claude/auth-status.json")
+        claudeStatus.writeText("""{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max","configDirectory":"${home.resolve("claude")}"}""")
+        val codexStatus = home.resolve("codex/account-status.json")
+        codexStatus.writeText("""{"account":{"type":"chatgpt","planType":"plus"},"requiresOpenaiAuth":false}""")
+        val repaired = press("login-claude", mapOf("agent-tasks" to "9"))
+        assertContains(repaired, toastMarkup(Toast.Kind.SUCCESS, "Claude Code: Logged in", "max"))
+        assertContains(repaired, """name="agent-tasks" value="9"""")
+        assertContains(card(repaired, "codex"), "Unsupported billing or authentication")
+        codexStatus.writeText("""{"account":{"type":"apiKey","apiKey":"fixture-secret"},"requiresOpenaiAuth":true}""")
+        val unsupported = press("login-codex", emptyMap())
+        assertContains(card(unsupported, "codex"), "Unsupported billing or authentication")
+        assertFalse("fixture-secret" in unsupported)
+        assertContains(card(unsupported, "claude"), "Logged in")
+
+        codexStatus.writeText("null")
+        assertContains(card(page(), "codex"), "App Server account status unavailable")
+        codex.command.deleteIfExists()
+        assertContains(card(page(), "codex"), "CLI not found")
+        assertContains(card(page(), "claude"), "Logged in")
+        assertEquals(emptyList(), claude.launchLog())
+        assertTrue(codex.dir.resolve("status-requests").readText().lineSequence().filter(String::isNotEmpty).all {
+            listOf("initialize", "initialized", "account/read").any { method -> "\"method\":\"$method\"" in it }
+        })
     }
 
     @Test
-    fun `in Docker the login command runs in Ants' container, whose volume holds the login`() {
-        assertEquals("docker exec -it 3f2a9c env CLAUDE_CONFIG_DIR=/data/claude claude auth login",
-            ClaudeLogin(emptyMap<Any, Any>(), java.nio.file.Path.of("/data/claude"), emptyMap<Any, Any>(), "3f2a9c").command)
-    }
-
-    @Test
-    fun `Check login asks claude again and says what it found, keeping what was typed`() {
-        fakeClaude()
-        val out = press("login", mapOf("agent-tasks" to "9"))
-        assertContains(out, toastMarkup(Toast.Kind.ERROR, "Not logged in", "Run the command under Log in again, then press Check login."))
-        assertContains(out, """name="agent-tasks" value="9"""")
-        fakeClaude("""{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}""")
-        val loggedIn = press("login", emptyMap())
-        assertContains(loggedIn, toastMarkup(Toast.Kind.SUCCESS, "Logged in", "claude.ai, max"))
-        assertFalse(">OK</button>" in loggedIn)
-    }
-
-    @Test
-    fun `an apiKeySource other than none is flagged`() {
-        fakeClaude("""{"loggedIn":true,"authMethod":"api_key","apiKeySource":"apiKeyHelper"}""")
-        assertContains(browser.get("/settings").body, "An API key is in use (apiKeySource: apiKeyHelper)")
-        fakeClaude("""{"loggedIn":true,"authMethod":"claude.ai","apiKeySource":"none"}""")
-        assertFalse("API key" in browser.get("/settings").body)
+    fun `a personal or expired Claude login and an API key cannot make Ants ready`() {
+        val folder = home.resolve("claude")
+        fakeClaude("""{"loggedIn":true,"authMethod":"api_key","apiKeySource":"fixture-secret"}""")
+        var page = browser.get("/settings").body
+        assertContains(page, "Unsupported billing or authentication")
+        assertFalse("fixture-secret" in page)
+        val status = folder.resolve("auth-status.json")
+        status.writeText("""{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max","configDirectory":"${System.getProperty("user.home")}/.claude"}""")
+        assertContains(browser.get("/settings").body, "Login status unknown")
+        status.writeText("""{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max","configDirectory":"$folder","loginExpiresAt":"2020-01-01T00:00:00Z"}""")
+        page = browser.get("/settings").body
+        assertContains(page, "Login expired")
     }
 
     @Test
     fun `the latest 5-hour and 7-day usage shows next to the login`() {
-        val claude = fakeClaude("""{"loggedIn":true,"authMethod":"claude.ai"}""")
+        val claude = fakeClaude("""{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}""")
         home.resolve("agents").createDirectories().resolve("writer.md").writeText("---\nskills: draft\n---\nWrite plainly.\n")
         home.resolve("skills/draft").createDirectories().resolve("SKILL.md").writeText("---\nname: draft\ndescription: Drafts.\n---\nDraft.\n")
         home.resolve("skills/draft/result.schema.json").deleteIfExists()
@@ -658,7 +688,8 @@ class SettingsTest : AntsTest() {
         val page = browser.get("/settings").body
         assertContains(page, """<span>5-hour</span><div class="track"><div class="fill" style="width:4%"></div></div><b>4%</b>""")
         assertContains(page, """<span>7-day</span><div class="track"><div class="fill" style="width:7%"></div></div><b>7%</b>""")
-        assertContains(page, "5-hour resets ${local(1791732000)}, 7-day resets ${local(1792162800)}.")
+        assertContains(page, "Previous window · reset ${local(1791732000)}")
+        assertContains(page, "Previous window · reset ${local(1792162800)}")
     }
 
     private fun local(epochSecond: Long) =

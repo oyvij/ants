@@ -4,7 +4,6 @@ import org.operaton.bpm.engine.RepositoryService
 import org.operaton.bpm.engine.repository.ProcessDefinition
 import org.operaton.bpm.model.bpmn.instance.CallActivity
 import org.operaton.bpm.model.bpmn.instance.ServiceTask
-import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Component
 import java.io.File
 import java.nio.file.Files
@@ -30,12 +29,8 @@ class PreRun(
     private val checks: Checks,
     private val catalogue: Catalogue,
     private val settings: Settings,
-    private val launcher: AgentLauncher,
-    private val models: Models,
-    @Value("\${ants.home}") private val home: Path,
+    private val subscriptions: Subscriptions,
 ) {
-    // ponytail: in memory, so a custom model ID is tried once per Ants start and claude command; a bad one stays bad until then.
-    private val tried = ConcurrentHashMap<Pair<List<String>, String>, String>() // (claude command, model ID) -> why it failed, empty when it answered
     private val ghAsked = ConcurrentHashMap<String, Long>() // gh command -> when gh last said it is logged in (System.nanoTime)
 
     /**
@@ -44,15 +39,14 @@ class PreRun(
      * the settings is the only reason, and so is [CONFIGURE_VAULT] without the Profile's Vault and with no Repos, since the
      * scout then picks the repos from the Vault; with Repos picked the Vault is optional (ADR 0014). Each repo
      * must answer `git ls-remote`, and each new repo's name must be free. The Processes it calls are checked too, since
-     * they run inside its Run. A page checking many Processes at once asks the Claude login ([claudeLogin]) once, by [oneLogin].
+     * they run inside its Run.
      */
-    /** The Claude login, asked once however many checks read it, for a page that checks many Processes. */
-    fun oneLogin(): () -> Map<*, *> {
-        val login by lazy { launcher.login() }
-        return { login }
-    }
-
-    fun reasons(definition: ProcessDefinition, repos: List<String>, profile: String?, claudeLogin: () -> Map<*, *> = launcher::login): List<String> {
+    fun reasons(
+        definition: ProcessDefinition,
+        repos: List<String>,
+        profile: String?,
+        subscription: (String) -> Subscription = subscriptions.once(),
+    ): List<String> {
         val named = repos.distinct()
         val source = RunSource(profile, named)
         if (source.profile(settings) == null) return listOf(profileGone(profile))
@@ -74,7 +68,7 @@ class PreRun(
         // Each repo to clone, by its remote: a Source map name's, else the git URL itself.
         val remotes = named.filter { it !in created }.mapNotNull { known[it]?.let { repo -> repo.remote to "${repo.name}'s remote ${repo.remote}" } ?: CloneRepos.url(it)?.let { _ -> it to it } }
         // gh for every Process: any Agent with Bash, which the default tools have, can run it.
-        val missing = (agents.map { it.cli } + listOfNotNull("git".takeIf { named.isNotEmpty() }) + "gh")
+        val missing = (listOfNotNull("git".takeIf { named.isNotEmpty() }) + "gh")
             .distinct().associateWith { cli -> command(cli) }.filterValues { !executable(it) }
         return buildList {
             vault?.takeIf { !it.exists() }?.let { add("The Vault ${source.profile(settings)?.vault} isn't there: $it.") }
@@ -83,14 +77,7 @@ class PreRun(
             missing.forEach { (cli, command) -> add("$cli: $command isn't an executable.") }
             for (agent in agents) Agent.sandboxError(agent.cli, agent.sandbox)?.let { add("The Agent ${agent.name}: $it") }
             for (name in named) if (name !in known && name !in created && CloneRepos.url(name) == null) add(if (sourceMap == null) "$name: no Source map is configured (Settings)." else "The Source map $sourceMap has no repo $name.")
-            if (agents.any { it.cli == "claude" } && "claude" !in missing) {
-                val login = claudeLogin()
-                val apiKey = login["apiKeySource"]?.toString()?.takeIf { it != "none" }
-                if (login["loggedIn"] != true) add("${AgentLauncher.LOST_LOGIN}.")
-                else if (apiKey != null) add("An API key is in use (apiKeySource: $apiKey).")
-                else for (agent in agents) agent.launchLevel.model.takeIf { agent.cli == "claude" && custom(it) }
-                    ?.let { model -> tryModel(model)?.let { add("The Agent ${agent.name}'s model $model doesn't work: $it") } }
-            }
+            agents.map { it.cli }.distinct().mapNotNull { subscription(it).startProblem }.let(::addAll)
             val gh = "gh" !in missing && ghLoggedIn(command("gh"))
             if ("gh" !in missing && !gh) add("gh isn't logged in: run gh auth login.")
             if ("git" !in missing) for ((remote, what) in remotes) {
@@ -124,20 +111,11 @@ class PreRun(
         return found.values.toList()
     }
 
-    /** What a launch of [cli] runs first: the command prefix's first word for an AI CLI, else the CLI's path. */
-    private fun command(cli: String) = if (cli in Settings.AI_CLIS) settings.command(cli).first() else settings.path(cli) ?: cli
+    private fun command(cli: String) = settings.path(cli) ?: cli
 
     /** Whether [command] runs: a path to an executable, or a name on Ants' PATH. */
     private fun executable(command: String) = if ('/' in command) Files.isExecutable(Settings.expand(command))
     else System.getenv("PATH").orEmpty().split(File.pathSeparator).any { it.isNotEmpty() && Files.isExecutable(Path.of(it, command)) }
-
-    /** A model ID that is neither in Anthropic's table nor an alias; `[1m]` asks for the long context of a listed one. */
-    private fun custom(model: String) = models.unlisted(model.substringBefore('['))
-
-    /** Tries [model] once with a one-line prompt, the way a launch runs claude: null when it answers, else its last words. */
-    private fun tryModel(model: String): String? = tried.computeIfAbsent(settings.command("claude") to model) {
-        failure(launcher.cli("claude", home, listOf("-p", "--model", model, "Reply with OK.")), 60).orEmpty()
-    }.ifEmpty { null }
 
     /** Runs [command] for at most [seconds]: null when it exits 0, else its last line of output. */
     private fun failure(command: ProcessBuilder, seconds: Long): String? = runCatching {

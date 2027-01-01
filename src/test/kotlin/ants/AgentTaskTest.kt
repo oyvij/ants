@@ -986,7 +986,7 @@ class FakeClaude {
         dir.resolve("sessions").createDirectories()
         // Logged in, as the pre-Run check needs; a test of the login writes its own status over this.
         AntsTest.home.resolve("claude").createDirectories().resolve("auth-status.json")
-            .writeText("""{"loggedIn":true,"authMethod":"claude.ai","apiKeySource":"none"}""")
+            .writeText("""{"loggedIn":true,"authMethod":"claude.ai","apiKeySource":"none","subscriptionType":"max","configDirectory":"${AntsTest.home.resolve("claude")}"}""")
     }
 
     fun session(skill: String, vararg lines: String) = dir.resolve("sessions/$skill.jsonl").writeText(lines.joinToString("\n", postfix = "\n"))

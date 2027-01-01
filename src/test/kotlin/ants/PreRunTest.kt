@@ -157,8 +157,8 @@ class PreRunTest : AntsTest() {
         ready()
         val status = home.resolve("claude/auth-status.json")
         cantStart("Ants' Claude login is missing or expired. Log in again (Settings).") { status.deleteIfExists() }
-        cantStart("An API key is in use (apiKeySource: apiKeyHelper).") {
-            status.writeText("""{"loggedIn":true,"authMethod":"api_key","apiKeySource":"apiKeyHelper"}""")
+        cantStart("Claude Code: Unsupported billing or authentication.") {
+            status.writeText("""{"loggedIn":true,"authMethod":"api_key","apiKeySource":"apiKeyHelper","configDirectory":"${home.resolve("claude")}"}""")
         }
     }
 
@@ -186,15 +186,25 @@ class PreRunTest : AntsTest() {
     }
 
     @Test
-    fun `a custom model ID claude refuses, tried once`() {
+    fun `opening readiness and rechecking login never prompts a custom model`() {
         ready()
-        claude.session("so-far", "stderr There's an issue with the selected model (claude-made-up).", "exit 1")
-        cantStart("The Agent writer's model claude-made-up doesn't work: There's an issue with the selected model (claude-made-up).") {
-            catalogue("model: claude-made-up\n")
+        val codex = FakeCodex()
+        settings("codex:\n  path: ${codex.command}\n")
+        for ((cli, model) in listOf("claude" to "claude-made-up", "codex" to "gpt-made-up")) {
+            catalogue("cli: $cli\nmodel: $model\n")
+            assertContains(status(), "Ready")
+            val metadata = if (cli == "claude") home.resolve("claude/auth-status.json") else home.resolve("codex/account-status.json")
+            metadata.writeText("invalid status")
+            assertContains(status(), "Can't start")
+            browser.get("/")
+            assertContains(browser.event("ready=home", "ready"), "Can't start")
+            browser.get("/processes")
+            assertContains(browser.event("ready=list", "ready"), "Can't start")
+            browser.get("/settings")
+            browser.post("/settings", mapOf("action" to "login-$cli"))
         }
-        status()
-        assertEquals(1, claude.launches("so-far").size)
-        assertContains(claude.launches("so-far").single().argv, "claude-made-up")
+        assertEquals(emptyList(), claude.launchLog())
+        assertFalse(codex.dir.resolve("launches").toFile().exists())
     }
 }
 

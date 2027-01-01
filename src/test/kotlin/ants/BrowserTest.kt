@@ -2880,7 +2880,7 @@ class BrowserTest : AntsTest() {
             "/agents/stacked" to arrayOf("#name", "#description", "#cli", "#model"),
             http.newDraft("/agents") to arrayOf("#name", "#description", "#cli", "#model"),
             "/agents/engineer" to arrayOf("#name", "#description", "#cli", "#model"),
-            "/settings" to arrayOf(card("Claude login"), card("Commands"), card("Vaults"), card("Agent folders"), card("So far"), card("Theme"), card("Server"), card("Updates")),
+            "/settings" to arrayOf(card("Claude Code subscription"), card("Codex subscription"), card("Commands"), card("Vaults"), card("Agent folders"), card("So far"), card("Theme"), card("Server"), card("Updates")),
         )
         onPhone()
         for ((path, parts) in pages) {
@@ -2888,6 +2888,33 @@ class BrowserTest : AntsTest() {
             eventually { assertStacked(path, *parts) } // a markdown editor replaces its taller textarea once its module loads
             assertNoSidewaysScroll()
             page.screenshot("phone${path.replace(Regex("[^a-z0-9]+"), "-")}")
+        }
+    }
+
+    @Test
+    fun `Settings rechecks each Ants subscription on desktop and phone`() = browse {
+        val claude = FakeClaude()
+        val codex = FakeCodex()
+        settings(claude, "codex:\n  path: ${codex.command}\n")
+        val claudeLogin = home.resolve("claude/auth-status.json")
+        val signedIn = claudeLogin.readText()
+        val codexLogin = home.resolve("codex/account-status.json")
+        for ((width, signedInCli) in listOf(1280 to "codex", 390 to "claude")) {
+            page.setViewportSize(width, 900)
+            if (signedInCli == "codex") claudeLogin.deleteIfExists() else {
+                claudeLogin.writeText(signedIn)
+                codexLogin.deleteIfExists()
+            }
+            page.navigate(url("/settings"))
+            val ready = page.locator("#subscription-$signedInCli")
+            val repair = page.locator("#subscription-${if (signedInCli == "codex") "claude" else "codex"}")
+            assertThat(ready.locator(".p-ready")).hasText("Logged in")
+            assertThat(repair.locator(".p-failed")).hasText("Not logged in")
+            repair.getByRole(AriaRole.BUTTON, Locator.GetByRoleOptions().setName("Check login")).click()
+            assertThat(ready.locator(".p-ready")).hasText("Logged in")
+            assertThat(repair.locator(".p-failed")).hasText("Not logged in")
+            assertNoSidewaysScroll()
+            page.screenshot("subscriptions/$width")
         }
     }
 
@@ -2931,7 +2958,7 @@ class BrowserTest : AntsTest() {
         assertBeside("/processes/start-end/edit", "#canvas", ".props")
         assertBeside(http.newDraft("/skills"), ".card:has(#skill)", card("Run by"))
         assertBeside("/agents/beside", "#name", "#description")
-        assertBeside("/settings", card("Claude login"), card("Commands"))
+        assertBeside("/settings", card("Claude Code subscription"), card("Codex subscription"))
     }
 
     private fun assertWithinScreen(part: Locator, what: String) {
