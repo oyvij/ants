@@ -47,8 +47,10 @@ class AgentsInSetup(private val catalogue: Catalogue, private val drafted: Draft
         val agent = Agent(catalogue.yourAgents.resolve("$name.md"), text)
         require(agent.cli in AgentForm.CLIS) { "It runs cli ${agent.cli}, and Ants runs only ${AgentForm.CLIS.joinToString(" or ")}." }
         Agent.sandboxError(agent.cli, agent.sandbox)?.let { throw IllegalArgumentException(it) }
-        own().filter { it.id == item.id }.forEach { it.file.deleteIfExists() }
+        val replaced = own().filter { it.id == item.id }
+        require(replaced.all { it.cli == agent.cli }) { "Changing an existing Agent's AI provider is unavailable." }
         agent.file.also { it.parent.createDirectories() }.writeAtomically(text)
+        replaced.filter { it.file != agent.file }.forEach { it.file.deleteIfExists() }
     }
 
     companion object {
