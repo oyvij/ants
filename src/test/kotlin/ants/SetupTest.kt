@@ -676,6 +676,22 @@ class SetupTest : AntsTest() {
     }
 
     @Test
+    fun `a Setup cannot switch an existing Agent's AI provider`() {
+        val file = home.resolve("agents/writer.md")
+        val before = "---\nid: a-writer1\nname: writer\ncli: claude\ntools: []\n---\nReport.\n"
+        file.writeText(before)
+        val zip = zip(mapOf(
+            "setup.yaml" to "ants: 0.0.1\nclaude-levels: 12\n",
+            "agents/writer.md" to before.replace("cli: claude", "cli: codex"),
+        ))
+
+        val outcome = setup.import(zip, all(setup.preview(zip))).single()
+
+        assertEquals(Setup.Outcome.REFUSED, outcome.outcome)
+        assertEquals(before, file.readText())
+    }
+
+    @Test
     fun `a Setup from an Ants before the 12-level ladder lands its claude levels remapped, its codex ones as they were`() {
         importAll(setupOf("ants: 0.0.1\n"))
 

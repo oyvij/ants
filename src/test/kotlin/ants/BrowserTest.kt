@@ -5727,7 +5727,7 @@ class BrowserTest : AntsTest() {
     }
 
     @Test
-    fun `the Agent page's chips, Limit rules, added tools and CLI switch save what the page shows`() = browse {
+    fun `the Agent page's chips, Limit rules and added tools save with the original AI provider`() = browse {
         home.resolve("skills/chip-skill").createDirectories().resolve("SKILL.md").writeText("---\nname: chip-skill\ndescription: Chips.\n---\nChip.\n")
         val file = home.resolve("agents").createDirectories().resolve("chipper.md")
         file.writeText("---\nid: a-chip01\nname: chipper\ncli: claude\nskills: gone, kept\ntools: Read\n---\nChip.\n")
@@ -5766,12 +5766,8 @@ class BrowserTest : AntsTest() {
         }
 
         page.navigate(url("/agents/chipper"))
-        page.selectOption("select[name=cli]", "codex")
-        assertThat(page.locator("select[name=sandbox]")).isVisible()
-        assertThat(page.locator("input[name='tool.Read']")).isHidden()
-        page.fill("fieldset[data-cli=codex] input[name=model]", "gpt-5-codex")
-        page.click("button[form=agent]")
-        eventually { assertContains(file.readText(), "cli: codex\nskills: kept, chip-skill\nsandbox: workspace-write\nmodel: gpt-5-codex\n") }
+        assertThat(page.locator("select[name=cli] option[value=codex]")).isDisabled()
+        assertThat(page.locator("input[name='tool.Read']")).isVisible()
     }
 
     @Test
@@ -5787,12 +5783,7 @@ class BrowserTest : AntsTest() {
         assertThat(level.locator("option[value='1']")).hasText("1 · haiku low")
         assertThat(level.locator("option[value='12']")).hasText("12 · opus max")
 
-        page.selectOption("select[name=cli]", "codex")
-        assertThat(level.locator("option")).hasCount(6)
-        assertThat(level.locator("option").first()).hasText("default · 2 · gpt-5.2-codex low, or the pinned model's")
-        assertThat(level.locator("option[value='5']")).hasText("5 · gpt-5.2-codex xhigh")
-
-        page.selectOption("select[name=cli]", "claude")
+        assertThat(page.locator("select[name=cli] option[value=codex]")).isDisabled()
         level.selectOption("12")
         page.click("button[form=agent]")
         eventually { assertContains(file.readText(), "tools: Read\nlevel: 12\n") }
@@ -5801,6 +5792,34 @@ class BrowserTest : AntsTest() {
         level.selectOption("")
         page.click("button[form=agent]")
         eventually { assertFalse("level:" in file.readText()) }
+
+        page.navigate(url(browser().also { it.login() }.newDraft("/agents")))
+        page.selectOption("select[name=cli]", "codex")
+        assertThat(level.locator("option")).hasCount(6)
+        assertThat(level.locator("option").first()).hasText("default · 2 · gpt-5.2-codex low, or the pinned model's")
+        assertThat(level.locator("option[value='5']")).hasText("5 · gpt-5.2-codex xhigh")
+    }
+
+    @Test
+    fun `the migrated Agent page shows both choices and keeps a clamped level when editing its description`() = browse {
+        val name = "migrated-level"
+        val path = "/agents/$name"
+        val source = "---\nname: $name\nlevel: 99\ntools: []\n---\nReport.\n"
+        assertEquals(path, http.upload("/agents/import", "file", "$name.md", source.toByteArray()).path)
+
+        for (width in listOf(390, 1440)) {
+            page.setViewportSize(width, 900)
+            page.navigate(url(path))
+            assertThat(page.getByText("Claude Code (preferred)")).isVisible()
+            assertThat(page.getByText("gpt-6.2-sol medium", Page.GetByTextOptions().setExact(false))).isVisible()
+            assertThat(page.locator("select[name=cli] option[value=codex]")).isDisabled()
+            assertThat(page.locator("#level")).hasValue("12")
+        }
+        page.fill("#description", "Summarizes supplied input.")
+        page.click("button[form=agent]")
+        val file = home.resolve("agents/$name.md")
+        eventually { assertEquals("Summarizes supplied input.", Agent(file).description) }
+        assertEquals(Level("opus", "max"), Agent(file).launchLevel)
     }
 
     private fun misalignedFields() = (page.evaluate("""() => {

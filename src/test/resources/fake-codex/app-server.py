@@ -50,6 +50,7 @@ for line in sys.stdin:
         isolated = (params.get("isolatedDynamicTools") is True and params.get("ephemeral") is True
                     and params.get("sandbox") == "read-only" and params.get("approvalPolicy") == "never"
                     and params.get("environments") == [] and not params.get("dynamicTools"))
+        model = params["model"]
         notify("thread/started", thread={"id": thread})
         send(id=req_id, result={"thread": {"id": thread}, "approvalPolicy": "never", "isolatedDynamicTools": isolated,
                                 "model": params["model"], "modelProvider": params["modelProvider"]})
@@ -61,6 +62,7 @@ for line in sys.stdin:
         for file, value in {
             "argv": "\n".join(sys.argv[1:]) + "\n",
             "thread": thread,
+            "model": model,
             "pid": str(os.getpid()),
             "request.json": line,
             "stdin": params["input"][0]["text"],

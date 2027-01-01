@@ -148,15 +148,15 @@ class MigrationTest : AntsTest() {
         migration.migrate()
 
         val idLine = Regex("(?m)^id: (a-[a-z0-9]{6})$")
-        val writer = home.resolve("agents/writer.md").readText()
+        val writer = withoutPairs(home.resolve("agents/writer.md"))
         assertEquals("---\nid: ${idLine.find(writer)!!.groupValues[1]}\nname: writer\nskills: ${catalogue.skill("brief").id}\n---\nWrite plainly.\n", writer)
         assertEquals(before.getValue("agents/writer.md"), home.resolve("agents/writer.md.old").readText())
-        val plain = home.resolve("agents/plain.md").readText()
+        val plain = withoutPairs(home.resolve("agents/plain.md"))
         assertEquals("---\nid: ${idLine.find(plain)!!.groupValues[1]}\n---\nJust do it.\n", plain)
         assertEquals("plain", Agent(home.resolve("agents/plain.md")).name)
         assertEquals(before.getValue("agents/plain.md"), home.resolve("agents/plain.md.old").readText())
-        assertEquals(before.getValue("agents/kept.md"), home.resolve("agents/kept.md").readText())
-        assertFalse(home.resolve("agents/kept.md.old").exists())
+        assertEquals(before.getValue("agents/kept.md"), withoutPairs(home.resolve("agents/kept.md")))
+        assertEquals(before.getValue("agents/kept.md"), home.resolve("agents/kept.md.old").readText())
         assertTrue(Regex("id: k-[a-z0-9]{6}\n").matches(home.resolve("skills/brief/ants.yaml").readText()))
         assertEquals(before.getValue("skills/brief/SKILL.md"), home.resolve("skills/brief/SKILL.md").readText())
 
@@ -215,11 +215,11 @@ class MigrationTest : AntsTest() {
 
         migration.migrate()
 
-        assertEquals("---\nid: a-writer1\nname: writer\nskills: k-brief01, k-tdd, missing\n---\nWrite plainly.\n", home.resolve("agents/writer.md").readText())
+        assertEquals("---\nid: a-writer1\nname: writer\nskills: k-brief01, k-tdd, missing\n---\nWrite plainly.\n", withoutPairs(home.resolve("agents/writer.md")))
         assertEquals(before.getValue("agents/writer.md"), home.resolve("agents/writer.md.old").readText())
         for (unchanged in listOf("agents/linked.md", "agents/all.md")) {
-            assertEquals(before.getValue(unchanged), home.resolve(unchanged).readText())
-            assertFalse(home.resolve("$unchanged.old").exists())
+            assertEquals(before.getValue(unchanged), withoutPairs(home.resolve(unchanged)))
+            assertEquals(before.getValue(unchanged), home.resolve("$unchanged.old").readText())
         }
         assertEquals(outside, outsideAgents.resolve("outsider.md").readText())
         assertEquals(listOf("outsider.md"), outsideAgents.toFile().list()!!.toList())
@@ -370,7 +370,10 @@ class MigrationTest : AntsTest() {
 
         migration.migrate()
 
-        assertEquals(before, files())
+        for ((path, original) in before) {
+            val file = home.resolve(path)
+            assertEquals(original, if (path.startsWith("agents/")) withoutPairs(file) else file.readText())
+        }
         assertEquals(1, repository.createProcessDefinitionQuery().processDefinitionKey("on-mine").count())
     }
 
@@ -407,6 +410,11 @@ class MigrationTest : AntsTest() {
         home.resolve("agents/coder.md").writeText("---\nid: a-coder01\nname: coder\ncli: codex\nskills: draft\n---\nCode plainly.\n")
         home.resolve("skills/draft").createDirectories().resolve("SKILL.md").writeText("---\nname: draft\ndescription: Drafts.\n---\nDraft it.\n")
         home.resolve("skills/draft/ants.yaml").writeText("id: k-draft1\n")
+    }
+
+    private fun withoutPairs(file: Path): String {
+        val (meta, body) = frontmatter(file.readText())
+        return "---\n" + yaml.dump(meta - "model-pairs") + "---\n" + body
     }
 
     private fun levelsNotYetRemapped() = home.resolve("migrated/levels").toFile().delete()
@@ -462,6 +470,88 @@ class MigrationTest : AntsTest() {
     }
 
     @Test
+    fun `startup saves the original choice and seeds only the missing provider`() {
+        val file = home.resolve("agents/migrate-me.md")
+        file.writeText("---\nid: a-presrv\ncli: codex\nsandbox: read-only\nmodel: custom-codex\n---\nReport the supplied input.\n")
+
+        migration.migrate()
+
+        val metadata = frontmatter(file.readText()).first
+        assertEquals(mapOf(
+            "codex" to mapOf("model" to "custom-codex", "effort" to "low"),
+            "claude" to mapOf("model" to "sonnet", "effort" to "medium", "seeded" to true),
+        ), metadata["model-pairs"])
+        assertEquals("codex", metadata["cli"])
+        assertEquals("read-only", metadata["sandbox"])
+        val migrated = file.readText()
+        migration.migrate()
+        assertEquals(migrated, file.readText())
+    }
+
+    @Test
+    fun `the current Claude and Codex ladders are converted independently`() {
+        val cases = mapOf(
+            "claude" to listOf(
+                "haiku low", "haiku medium", "haiku high", "sonnet low", "sonnet medium", "sonnet high",
+                "sonnet max", "opus low", "opus medium", "opus high", "opus xhigh", "opus max",
+            ),
+            "codex" to listOf("gpt-5.1-codex-mini low", "gpt-5.2-codex low", "gpt-5.2-codex medium", "gpt-5.2-codex high", "gpt-5.2-codex xhigh"),
+        )
+        val files = cases.flatMap { (provider, choices) ->
+            val numbered = choices.mapIndexed { index, choice -> "level: ${index + 1}\n" to choice }
+            val withPin = "level: 3\nmodel: ignored-pinned-model\n" to choices[2]
+            val default = "" to choices[if (provider == "claude") 4 else 1]
+            val missingEffort = "model-pairs:\n  $provider:\n    model: custom-id\n" to
+                "custom-id ${if (provider == "claude") "medium" else "low"}"
+            val clamped = "level: 99\n" to choices.last()
+            (numbered + listOf(withPin, default, missingEffort, clamped)).mapIndexed { index, (legacy, expected) ->
+                val file = home.resolve("agents/$provider-$index.md")
+                file.writeText("---\ncli: $provider\n$legacy---\nReport.\n")
+                file to expected
+            }
+        }
+
+        migration.migrate()
+
+        for ((file, expected) in files) assertEquals(expected, Agent(file).launchLevel.label, file.toString())
+    }
+
+    @Test
+    fun `a restart completes an interrupted old-ladder upgrade without remapping completed Agents`() {
+        levelsNotYetRemapped()
+        val folder = home.resolve("agents")
+        val converted = folder.resolve("converted.md").apply { writeText("---\nid: a-retry1\nlevel: 2\n---\nThink.\n") }
+        val pending = folder.resolve("pending.md")
+        val pendingTemplate = home.resolve("templates/pending.bpmn")
+        val pinned = folder.resolve("pinned-haiku.md").apply {
+            writeText("---\nid: a-retry3\nmodel: claude-haiku-4-5-20251001\n---\nReport.\n")
+        }
+        val outside = Files.createTempDirectory("pre-remap-outside")
+        val outsideSource = "---\nlevel: 5\n---\nReport.\n"
+        val outsideFile = outside.resolve("outside-writer.md").apply { writeText(outsideSource) }
+        Files.setLastModifiedTime(outsideFile, java.nio.file.attribute.FileTime.from(java.time.Instant.parse("2026-01-01T00:00:00Z")))
+        settings(claude, "agent-folders: [$outside]\n")
+        migration.migrate()
+        assertEquals(Level("claude-haiku-4-5-20251001", null), Agent(pinned).launchLevel)
+        assertEquals(Level("opus", "max"), catalogue.agent("outside-writer").launchLevel)
+        assertEquals(outsideSource, outsideFile.readText())
+        val convertedText = converted.readText()
+        assertEquals(Level("sonnet", "medium"), Agent(converted).launchLevel)
+
+        // The old-ladder migration marker exists, but a crash left an Agent pending.
+        home.resolve("migrated/levels-in-progress").writeText("")
+        pending.writeText("---\nid: a-retry2\nlevel: 5\n---\nThink.\n")
+        pendingTemplate.writeText(onLevel("pending", "a-retry2", 5))
+        Files.setLastModifiedTime(pendingTemplate, java.nio.file.attribute.FileTime.from(java.time.Instant.parse("2026-01-01T00:00:00Z")))
+        migration.migrate()
+
+        assertEquals(convertedText, converted.readText())
+        assertEquals(Level("opus", "max"), Agent(pending).launchLevel)
+        assertEquals(12, levelOf(pendingTemplate.readText()))
+        assertFalse(home.resolve("migrated/levels-in-progress").exists())
+    }
+
+    @Test
     fun `the levels of the user's claude Agents, Agent Drafts and Process Drafts are remapped once, codex ones left alone, the old files kept`() {
         claudeAndCodexAgents()
         levelsNotYetRemapped()
@@ -473,13 +563,15 @@ class MigrationTest : AntsTest() {
         drafts.save(DraftKind.PROCESS, DraftPage("drafted-claude-process", "Drafted claude", onLevel("drafted-claude-process", "a-writer1", 4)), DraftFrom.NEW)
         drafts.save(DraftKind.PROCESS, DraftPage("drafted-codex-process", "Drafted codex", onLevel("drafted-codex-process", "a-coder01", 4)), DraftFrom.NEW)
         fun draftFile(kind: DraftKind, id: String) = drafts.file(kind, id)
-        val untouched = listOf(codexAgent, draftFile(DraftKind.AGENT, "drafted-codex"), draftFile(DraftKind.PROCESS, "drafted-codex-process")).associateWith { it.readText() }
-        val changed = (claudeAgents.values + listOf(draftFile(DraftKind.AGENT, "drafted-claude"), draftFile(DraftKind.PROCESS, "drafted-claude-process"))).associateWith { it.readText() }
+        val untouched = listOf(draftFile(DraftKind.PROCESS, "drafted-codex-process")).associateWith { it.readText() }
+        val changed = (claudeAgents.values + listOf(codexAgent, draftFile(DraftKind.AGENT, "drafted-codex"), draftFile(DraftKind.AGENT, "drafted-claude"), draftFile(DraftKind.PROCESS, "drafted-claude-process"))).associateWith { it.readText() }
 
         migration.migrate()
 
         assertEquals(mapOf(1 to 2, 2 to 5, 3 to 9, 4 to 10, 5 to 12), claudeAgents.mapValues { Agent(it.value).level })
-        assertEquals("---\nid: a-claude3\nname: claude-3\nlevel: 9\n---\nThink.\n", claudeAgents.getValue(3).readText())
+        val expected = listOf(Level("haiku", "medium"), Level("sonnet", "medium"), Level("opus", "medium"), Level("opus", "high"), Level("opus", "max"))
+        assertEquals(expected, claudeAgents.values.map { Agent(it).launchLevel })
+        assertEquals(Level("gpt-5.2-codex", "high"), Agent(codexAgent).launchLevel)
         assertEquals(9, Agent(Path.of("drafted-claude.md"), drafts.get(DraftKind.AGENT, "drafted-claude")!!.content).level)
         assertEquals(10, levelOf(drafts.get(DraftKind.PROCESS, "drafted-claude-process")!!.content))
         for ((file, text) in changed) assertEquals(text, file.resolveSibling("${file.fileName}.old").readText())
@@ -519,7 +611,7 @@ class MigrationTest : AntsTest() {
 
         migration.migrate()
 
-        assertEquals(agent.replace("skills: brief", "skills: ${catalogue.skill("brief").id}"), home.resolve("agents/writer.md").readText())
+        assertEquals(agent.replace("skills: brief", "skills: ${catalogue.skill("brief").id}"), withoutPairs(home.resolve("agents/writer.md")))
         assertEquals(agent, home.resolve("agents/writer.md.old").readText())
         settings(claude, "agent-tasks: 3\n")
         eventually { assertContains(browser.get("/runs/$run").body, "[failed] The Process refused was not migrated to Assignments and Skills when Ants started") }

@@ -98,6 +98,12 @@ class Endpoint:
             raise FixtureError("unexpected extra model request")
 
         if phase.startswith("restricted"):
+            expected_model, expected_effort = ("claude-sonnet-5-5", "medium") if claude else ("gpt-5.4", "low")
+            effort = request.get("output_config" if claude else "reasoning", {}).get("effort")
+            if request.get("model") != expected_model:
+                raise FixtureError("restricted Assignment sent a different model")
+            if effort != expected_effort:
+                raise FixtureError("restricted Assignment sent a different effort")
             expected_tools = {"StructuredOutput"} if claude else set()
             if {tool.get("name") for tool in request.get("tools", [])} != expected_tools:
                 raise FixtureError("restricted Assignment exposed unexpected tools")

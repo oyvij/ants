@@ -254,8 +254,8 @@ class AgentLauncher(
             val taskLevel = migration.taskLevel(task, agent.cli)
             val onLevel = reachedLevel(task, agent) ?: agent.firstLevel(taskLevel)
             val restricted = restricted(task)
-            nextLevel = agent.ladder.above(onLevel).takeUnless { restricted }
             val launchLevel = agent.launchLevel(taskLevel, onLevel)
+            nextLevel = agent.ladder.above(onLevel).takeUnless { restricted || launchLevel.problem(agent.cli) != null }
             if (hold(task, agent.cli)) return // keeping its choice for the launch after the reset
             runtime.removeVariablesLocal(task.executionId, listOf(ACTION, INSTRUCTION, SESSION, PERMISSION)) // the choice is used once
             val (skill, used) = skills(task.extensionProperties, agent, task.activityId)
@@ -549,6 +549,7 @@ class AgentLauncher(
         session: String?, started: (String) -> Unit, resume: Boolean, instruction: String?, handedOff: Boolean = !resume, inputs: Map<String, Any?> = inputs(task),
         level: Level = agent.launchLevel(migration.taskLevel(task, agent.cli)),
     ): Map<*, *> {
+        level.problem(agent.cli)?.let { throw Failed(it) }
         val restricted = restricted(task)
         if (restricted) {
             val unsupported = listOfNotNull(
@@ -613,6 +614,7 @@ class AgentLauncher(
             val extras = if (restricted) emptyList() else shared + places
             cli(agent.cli, cwd, flags(agent, agentTools, level, cwd, schema, skills, skillsFolder(workspace, instance, skills), session!!, resume, mcp, antsTools, workspace, gated?.let { listOf("Write(/$it/**)", "Edit(/$it/**)") }.orEmpty(), restricted) + extras)
                 .taskIdentity(run, task.activityId, instance)
+                .apply { if (restricted) environment()["ENABLE_TOOL_SEARCH"] = "false" }
                 .start()
         }.onFailure { token?.let(protectedCommands::close) }.getOrThrow()
         val stdin = Stdin(process.outputWriter(), name(task), home)

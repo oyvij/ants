@@ -36,3 +36,14 @@ fixture.
 The `offline-cli` job uploads sanitized JSON lines as `offline-cli-evidence-<attempt>`. It records versions, stream event kinds, checked Results and files, fixture request counts, history checks, and exit status. Raw requests, credentials, trace payloads, and CLI logs stay in the disposable container. Both real scenarios produced a `done` Result for `proof.txt`, including after resume. Claude exited with status 143 after Task cancellation. Codex reported an interrupted turn and its tool processes exited before App Server shut down with status 0.
 
 The runner also verifies that each deliberately absent binary exits with a specific failure. The CI gate fixture rejects historical three-shard success, a partial dispatch, and skipped or failed proof. Existing required shard checks fail when the proof has not passed. Same-tree reuse and publishing require all four checks on the tested tree. The proof records the checked-out tree because a pull request can test a GitHub merge commit. A failed-job rerun replaces only the retried jobs' results. Beta and stable images build from the same commit as the gated release. The JUnit test PATH and opt-in live tests are configured separately.
+
+Ticket [#415](https://github.com/oyvij/ants/issues/415) checks the original model and effort before
+and after a custom Agent upgrade. The Ants Assignment fixture captures Claude launch flags and
+Codex App Server requests. Both return the same typed Result after migration. A saved unsupported
+effort produces a Task failure before any model turn. The pinned CLI fixtures independently
+verify the matching model and effort on the loopback request.
+
+| Pinned CLI | Request model and effort before and after | Result | Unavailable tool |
+| --- | --- | --- | --- |
+| Claude Code 2.1.358 | `claude-sonnet-5-5`, medium | `done`, file value `proof.txt` | Refused, with no file written |
+| Codex 0.180.0 | `gpt-5.4`, low | `done`, file value `proof.txt` | Refused, with no file written |
