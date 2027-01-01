@@ -437,6 +437,14 @@ class AgentsTest : AntsTest() {
     }
 
     @Test
+    fun `Import resolves an old-ladder pin and a clamped current Agent`() {
+        import("old-pin.md", "---\nname: old-pin\nlevel-ladder: claude-5\nmodel: haiku\n---\nReport.\n")
+        assertEquals(Level("haiku", null), catalogue.agent("old-pin").launchLevel)
+        import("clamped.md", "---\nname: clamped\ncli: codex\nlevel: 99\n---\nReport.\n")
+        assertEquals(Level("gpt-5.2-codex", "xhigh"), catalogue.agent("clamped").launchLevel)
+    }
+
+    @Test
     fun `a codex Agent has a Sandbox select in place of the tools, kept on import, and an unknown sandbox is refused`() {
         agents.resolve("coder.md").deleteIfExists()
         assertContains(get(browser.newDraft("/agents")), """name="sandbox"""")

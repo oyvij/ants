@@ -104,15 +104,15 @@ class Agents(
     fun import(@RequestParam file: MultipartFile, model: Model, request: HttpServletRequest): String {
         val filename = file.originalFilename?.substringAfterLast('/')?.ifEmpty { null } ?: "agent.md"
         val agent = try {
-            Agent(Path.of(filename), file.bytes.decodeToString())
+            Agent(Path.of(filename), withAgentModelPairs(file.bytes.decodeToString()))
         } catch (e: YAMLException) {
             return list(model, "$filename has broken YAML: ${e.message}")
         }
         if (agent.cli !in AgentForm.CLIS) return list(model, "$filename runs cli ${agent.cli}, and Ants runs only ${AgentForm.CLIS.joinToString(" or ")}.")
         Agent.sandboxError(agent.cli, agent.sandbox)?.let { return list(model, "$filename: $it") }
         val form = AgentForm.of(agent)
-        val recognized = form.kept.filterKeys { it == MODEL_PAIRS || it == form.inactiveAccessKey }
-        val published = save(model, form.copy(kept = mapOf(MODEL_PAIRS to emptyMap<String, String>()) + recognized, id = null), null)
+        val recognized = form.kept.filterKeys { it == MODEL_PAIRS || it == LEVEL_LADDER || it == form.inactiveAccessKey }
+        val published = save(model, form.copy(kept = recognized, id = null), null)
         if (published !is PublishOutcome.Published) return list(model, "$filename: ${model.getAttribute("error")}")
         (form.kept.keys - recognized.keys).takeIf { it.isNotEmpty() }?.let { Shell.toast(request, Toast("Imported ${form.name}", "Dropped the keys Ants doesn't use: ${it.joinToString(", ")}.", Toast.Kind.INFO)) }
         return published.view

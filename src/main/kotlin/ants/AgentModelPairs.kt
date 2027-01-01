@@ -3,7 +3,7 @@ package ants
 import java.nio.file.Path
 
 internal const val MODEL_PAIRS = "model-pairs"
-private const val LEVEL_LADDER = "level-ladder"
+internal const val LEVEL_LADDER = "level-ladder"
 private const val CURRENT_CLAUDE_LADDER = "claude-12"
 private const val OLD_CLAUDE_LADDER = "claude-5"
 private const val CLI_DEFAULT_EFFORT = "cli-default"
