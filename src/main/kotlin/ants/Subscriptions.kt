@@ -136,26 +136,13 @@ class Subscriptions(
         if (usesKey == true) return Account(SubscriptionAuth.UNSUPPORTED, null, "CLI authentication status")
 
         return probe(launcher.cli("codex", home, APP_SERVER_ARGS)) { process ->
-            val output = process.inputReader()
-            val input = process.outputWriter()
-            fun send(message: Map<String, Any>) {
-                input.write(json.writeValueAsString(message))
-                input.newLine()
-                input.flush()
+            AppServerExchange(process).use { exchange ->
+                exchange.initialize(folder)
+                val status = exchange.accountStatus()
+                val plan = status.path("account").path("planType").stringValue("")
+                val auth = codexSubscriptionAuth(status)
+                Account(auth, plan.takeIf { auth == SubscriptionAuth.SUBSCRIPTION }, "App Server · account status")
             }
-            fun response(id: Int): JsonNode? = generateSequence(output::readLine)
-                .map(json::readTree).firstOrNull { it.path("id").isInt && it.path("id").asInt() == id }
-                ?.path("result")?.takeIf { it.isObject }
-
-            send(mapOf("id" to 1, "method" to "initialize", "params" to mapOf("clientInfo" to mapOf("name" to "ants", "version" to "1"))))
-            val init = response(1) ?: return@probe null
-            if (!matchesHome(init.path("codexHome"), folder)) return@probe null
-            send(mapOf("method" to "initialized"))
-            send(mapOf("id" to 2, "method" to "account/read", "params" to mapOf("refreshToken" to false)))
-            val status = response(2) ?: return@probe null
-            val plan = status.path("account").path("planType").stringValue("")
-            val auth = codexSubscriptionAuth(status)
-            Account(auth, plan.takeIf { auth == SubscriptionAuth.SUBSCRIPTION }, "App Server · account status")
         }
     }
 

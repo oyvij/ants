@@ -21,14 +21,7 @@ internal fun AgentLauncher.appServerAssignment(
     val exchange = AppServerExchange(process)
     try {
         requireActive(task)
-        val init = exchange.request("initialize", mapOf(
-            "clientInfo" to mapOf("name" to "ants", "version" to "1"),
-            "capabilities" to mapOf("experimentalApi" to true),
-        ))
-        val reportedHome = init.path("codexHome").stringValue("")
-        if (reportedHome.isEmpty() || !runCatching { Files.isSameFile(Path.of(reportedHome), cliHome("codex")) }.getOrDefault(false))
-            throw AgentLauncher.Failed("Codex App Server did not verify Ants' Codex home.")
-        exchange.send(mapOf("method" to "initialized"))
+        exchange.initialize(cliHome("codex"), experimental = true)
         exchange.requireSubscription()
         val thread = exchange.request("thread/start", mapOf(
             "model" to level.model, "modelProvider" to "openai", "allowProviderModelFallback" to false,
@@ -86,7 +79,9 @@ internal fun AgentLauncher.appServerAssignment(
                         val status = turn.path("status").stringValue("unknown")
                         if (status != "completed") {
                             val error = turn.path("error").path("message").stringValue("")
-                            codexLimit(error, clock)?.let { throw AgentLauncher.UsageLimit(it) }
+                            codexLimit(error, clock)?.let { reset ->
+                                throw AgentLauncher.Failed("Codex reached its usage limit. Start fresh after ${clock.local(reset)}.")
+                            }
                             throw AgentLauncher.Failed("Codex App Server ended the turn with status $status.", error.ifBlank { null })
                         }
                         break
@@ -128,7 +123,7 @@ private fun Transcript.Writer.appServerLine(type: String, field: Pair<String, An
 private fun JsonNode.requiredId(what: String): String = path("id").stringValue("").takeIf(String::isNotBlank)
     ?: throw AgentLauncher.Failed("Codex App Server sent a $what without an id.")
 
-private class AppServerExchange(private val process: Process) {
+internal class AppServerExchange(private val process: Process) : AutoCloseable {
     private val input = process.outputWriter()
     private val lines = ArrayBlockingQueue<Result<String?>>(256)
     private val reader = Thread.ofVirtual().start {
@@ -143,14 +138,27 @@ private class AppServerExchange(private val process: Process) {
     }
     private var nextId = 0
 
-    fun send(message: Map<String, Any?>) {
+    fun initialize(home: Path, experimental: Boolean = false) {
+        val init = request("initialize", mapOf(
+            "clientInfo" to mapOf("name" to "ants", "version" to "1"),
+            "capabilities" to mapOf("experimentalApi" to experimental),
+        ))
+        val reportedHome = init.path("codexHome").stringValue("")
+        if (reportedHome.isEmpty() || !runCatching { Files.isSameFile(Path.of(reportedHome), home) }.getOrDefault(false))
+            throw AgentLauncher.Failed("Codex App Server did not verify Ants' Codex home.")
+        send(mapOf("method" to "initialized"))
+    }
+
+    private fun send(message: Map<String, Any?>) {
         input.write(appServerJson.writeValueAsString(message))
         input.newLine()
         input.flush()
     }
 
+    fun accountStatus(): JsonNode = request("account/read", mapOf("refreshToken" to false))
+
     fun requireSubscription() {
-        val auth = codexSubscriptionAuth(request("account/read", mapOf("refreshToken" to false)))
+        val auth = codexSubscriptionAuth(accountStatus())
         if (auth != SubscriptionAuth.SUBSCRIPTION) throw AgentLauncher.Failed("Codex: ${auth.label}. See Settings.")
     }
 
@@ -193,7 +201,7 @@ private class AppServerExchange(private val process: Process) {
 
     fun closeInput() = input.close()
 
-    fun close() {
+    override fun close() {
         reader.interrupt()
         try {
             closeInput()

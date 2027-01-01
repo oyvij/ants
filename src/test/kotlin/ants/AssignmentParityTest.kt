@@ -94,23 +94,29 @@ profiles:
         val healthy = start("assignment-parity", "healthy")
         val malformed = start("assignment-parity", "malformed")
         val crashed = start("assignment-parity", "crashed")
+        val cancelled = start("assignment-parity", "cancelled")
         val good = AssignmentKey(healthy, "plan")
         val bad = AssignmentKey(malformed, "plan")
         val crash = AssignmentKey(crashed, "plan")
+        val cancel = AssignmentKey(cancelled, "plan")
         val report = AssignmentKey(healthy, "report")
         cli.session(good, listOf("foreign completion", "wait finish-restricted") + cli.result("""{"items":["a","b"]}"""))
         cli.session(bad, listOf("wait fail-restricted", "bad JSON", "wait never"))
         cli.session(crash, listOf("wait fail-restricted", "exit 7"))
+        cli.session(cancel, listOf("wait never"))
         cli.session(AssignmentKey(healthy, "measure", "measure-1"), cli.result("""{"size":45}"""))
         cli.session(AssignmentKey(healthy, "measure", "measure-2"), cli.result("""{"size":67}"""))
         cli.session(report, cli.result("{}"))
         cli.ready()
 
-        val keys = listOf(good, bad, crash)
+        val keys = listOf(good, bad, crash, cancel)
         eventually { keys.forEach { assertContains(cli.prompt(it), """"batch":""") } }
-        assertEquals(3, keys.map(cli::sessionId).toSet().size)
-        val (goodPid, badPid, crashPid) = keys.map(cli::pid)
-        assertTrue(goodPid.isAlive && badPid.isAlive && crashPid.isAlive)
+        assertEquals(4, keys.map(cli::sessionId).toSet().size)
+        val (goodPid, badPid, crashPid, cancelPid) = keys.map(cli::pid)
+        assertTrue(goodPid.isAlive && badPid.isAlive && crashPid.isAlive && cancelPid.isAlive)
+        browser.get("/runs/$cancelled")
+        browser.post("/runs/$cancelled/cancel", emptyMap())
+        eventually { assertFalse(cancelPid.isAlive) }
         cli.release("fail-restricted")
         assertContains(browser.get(notification(malformed)).body, "Codex App Server sent a malformed session event.")
         assertContains(browser.get(notification(crashed)).body, "Codex App Server exited with code 7.")
@@ -156,11 +162,12 @@ profiles:
         val saved = login.readText()
         login.deleteExisting()
         browser.post(entry, mapOf("action" to "continue", "instruction" to "Continue the measurement."))
-        eventually { assertContains(browser.get(entry).body, "Codex: Not logged in.") }
+        val retry = notification(run)
+        assertContains(browser.get(retry).body, "Codex: Not logged in.")
 
         login.writeText(saved)
-        browser.post(entry, mapOf("action" to "continue", "instruction" to "Continue the measurement."))
-        eventually { assertContains(browser.get(entry).body, "This restricted Codex session cannot be resumed after its process exits.") }
+        browser.post(retry, mapOf("action" to "continue", "instruction" to "Continue the measurement."))
+        assertContains(browser.get(notification(run)).body, "This restricted Codex session cannot be resumed after its process exits.")
         assertFalse(cli.launched(plan, 2))
     }
 

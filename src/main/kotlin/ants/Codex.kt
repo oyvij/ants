@@ -56,6 +56,7 @@ internal fun AgentLauncher.codex(
             var limit: Instant? = null
             var error: String? = null // the last error codex printed
             try {
+                requireActive(task)
                 turns.running(process)
                 runCatching { process.outputWriter().use { it.write(message) } } // a codex that already exited leaves a broken pipe
                 var answer: String? = null // its last message

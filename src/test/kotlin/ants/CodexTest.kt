@@ -408,6 +408,11 @@ class CodexTest : AntsTest() {
             entry = Regex("""href="(/notifications/[^"]+)"""").find(row)!!.groupValues[1]
         }
         assertContains(browser.get(entry).body, "Stopped by the user.")
+        val first = codex.launches("draft").single()
+        // Older Ants versions wrote only the id. Their Transcript supplies the CLI for this Task.
+        workspace(run).resolve("tasks/draft/session").writeText(first.thread)
+        val history = workspace(run).resolve("tasks/draft/transcript.jsonl")
+        history.writeText(history.readText().replace("\"cli\":\"codex\",", ""))
         browser.post(entry, mapOf("action" to "continue", "instruction" to "Go on."))
         eventually { assertContains(page(run), """id="state">Completed<""") }
         val (cut, resumed) = codex.launches("draft")

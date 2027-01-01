@@ -71,16 +71,14 @@ class SoFar(
             return
         }
         if (cli != "claude") return
-        val boundary = lines.indexOfLast { it.ants("launch") && it["cli"] != "claude" }
-        val claudeLines = lines.drop(boundary + 1)
+        val claudeLines = lines.drop(launch)
         val since = claudeLines.last { it.ants("so-far") || it.ants("launch") }.let { Instant.parse(it["at"].toString()) }
         if (Duration.between(maxOf(since, tried[file] ?: since), Instant.now()) < every) return
         val last = claudeLines.indexOfLast { it.ants("so-far") }
         val new = claudeLines.drop(last + 1).mapNotNull(::said).joinToString("\n").takeLast(MAX)
         if (new.isBlank()) return
 
-        // An older summary may already contain text from a previous provider.
-        val previous = claudeLines.getOrNull(last)?.takeIf { boundary < 0 || it["cli"] == "claude" }?.get("text") ?: "(none yet)"
+        val previous = claudeLines.getOrNull(last)?.takeIf { it["cli"] == "claude" }?.get("text") ?: "(none yet)"
         val prompt = "Rewrite the So far paragraph of an AI Agent's Task: what it has done and found so far, for the user who " +
             "waits on it, in at most four plain sentences. Answer with the paragraph alone.\n\nSo far until now:\n$previous\n\n" +
             "What the Agent did since, from its Transcript:\n$new\n"

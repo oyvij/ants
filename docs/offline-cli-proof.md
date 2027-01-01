@@ -26,7 +26,10 @@ Each consuming Ticket must prove the native behavior or the Ants implementation 
 The restricted Assignment phase added by [#414](https://github.com/oyvij/ants/issues/414) checks the
 model-facing tool list on both pinned CLIs. Claude offers only the Result schema tool. Codex confirms
 tool isolation and offers zero tools. Both return the same typed output `{"file":"proof.txt"}` without
-creating that file. Each scenario records one loopback model request and a clean CLI exit.
+creating that file. A fresh downstream process receives the first Result's typed output as input.
+The refusal phase asks for an unavailable command through the scripted model and
+checks the CLI's refusal and the absence of a file effect. These scenarios use only the loopback model
+fixture.
 
 ## Evidence and gates
 

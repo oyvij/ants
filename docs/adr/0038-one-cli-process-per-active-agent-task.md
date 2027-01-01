@@ -22,7 +22,8 @@ Ticket [#414](https://github.com/oyvij/ants/issues/414) uses the BPMN property
 `ants.restricted-assignment=true` for an Assignment on an Agent with `tools: []` and zero selected Skills
 and Scripts. Codex also requires `sandbox: read-only`. Both CLIs get the shared Assignment, inputs and
 Run Profile context, including the configured Vault, Source map and Answer History locations. They can
-return a typed Result using the supplied text. Local file access and image inputs are unavailable on this route.
+return a typed Result using the supplied text. Local file access, image inputs, Send and Task Stop are unavailable on
+this route. Cancel the Run to end its process.
 
 Claude keeps streaming. Codex starts a tool-isolated ephemeral thread over stdio. Ants can request a
 Result correction in the same thread while the process is active. Continuing after that process exits
