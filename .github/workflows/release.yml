@@ -18,9 +18,11 @@ jobs:
     # Apple silicon: the tarball's Java runtime is the build machine's.
     runs-on: macos-15
     permissions:
+      actions: read
       contents: write
     outputs:
       version: ${{ steps.beta.outputs.version }}
+      source-sha: ${{ steps.proof.outputs.sha }}
     steps:
       - id: beta
         env:
@@ -37,8 +39,23 @@ jobs:
           echo "beta=$beta" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
+      - id: proof
+        name: Require CI evidence for the beta tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BETA: ${{ steps.beta.outputs.beta }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$BETA" --jq .sha)
+          run=$(scripts/ci/find-tested-tree "$sha")
+          if [ -z "$run" ]; then
+            echo "::error::$BETA has no CI run with passing offline CLI proof and all three shards"
+            exit 1
+          fi
+          echo "CI run $run proved $BETA at $sha."
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
         with:
-          ref: ${{ steps.beta.outputs.beta }}
+          ref: ${{ steps.proof.outputs.sha }}
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -50,13 +67,17 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.beta.outputs.version }}
-        run: gh release create "v$VERSION" build/dist/* install.sh --target "$(git rev-parse HEAD)" --title "Ants $VERSION" --generate-notes --latest
+        run: |
+          git push origin "HEAD:refs/tags/v$VERSION"
+          gh release create "v$VERSION" build/dist/* install.sh --verify-tag --title "Ants $VERSION" --generate-notes --latest
 
   image:
     needs: release
     permissions:
+      actions: read
       contents: read
       packages: write
     uses: ./.github/workflows/image.yml
     with:
       version: ${{ needs.release.outputs.version }}
+      source-sha: ${{ needs.release.outputs.source-sha }}

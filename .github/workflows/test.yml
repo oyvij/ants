@@ -9,6 +9,9 @@ on:
       shards:
         type: string
         default: '["look","browser","rest"]'
+      offline-proof-passed:
+        type: boolean
+        default: true
       load:
         type: boolean
         default: false
@@ -24,6 +27,12 @@ jobs:
       matrix:
         shard: ${{ fromJSON(inputs.shards) }}
     steps:
+      # Main requires these shard checks. Explicitly fail them when the upstream proof fails or is skipped.
+      - name: Require the offline CLI proof
+        if: ${{ !inputs.offline-proof-passed }}
+        run: |
+          echo "::error::The required offline CLI proof did not pass"
+          exit 1
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
         with:

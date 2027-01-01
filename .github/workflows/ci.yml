@@ -1,6 +1,6 @@
 name: ci
 
-# The tests, as three jobs at once (build.gradle.kts' shards). On main, each push then publishes a beta on these same
+# The offline CLI proof followed by the three Gradle test shards. On main, each push publishes a beta on these same
 # tests: a GitHub prerelease holding the macOS arm64 tarball, its SHA256SUMS and install.sh, which only an Ants with
 # prereleases on in settings offers, and its image, tagged with the version and beta. release.yml makes the newest beta
 # the stable release.
@@ -22,7 +22,7 @@ on:
         default: '["look","browser","rest"]'
 
 jobs:
-  # On a push to main, the id of a green run whose head has this commit's tree and whose every shard passed, else empty.
+  # On main, reuse a green run only if the same tree passed the proof and all three shards.
   tested:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -32,30 +32,51 @@ jobs:
     outputs:
       run: ${{ steps.find.outputs.run }}
     steps:
+      - uses: actions/checkout@v7
       - id: find
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tree() { gh api "repos/$GITHUB_REPOSITORY/git/commits/$1" --jq .tree.sha; }
-          want=$(tree "$GITHUB_SHA")
-          gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --status success --limit 40 --json databaseId,headSha \
-            --jq '.[] | "\(.databaseId) \(.headSha)"' | while read -r run sha; do
-            [ "$sha" != "$GITHUB_SHA" ] && [ "$(tree "$sha")" = "$want" ] || continue
-            passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" \
-              --jq '[.jobs[] | select(.conclusion == "success") | .name | select(test("^test / test \\((look|browser|rest)\\)$"))] | unique | length')
-            if [ "$passed" = 3 ]; then
-              echo "Run $run tested this tree at $sha: the tests are skipped."
-              echo "run=$run" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
+          run=$(scripts/ci/find-tested-tree "$GITHUB_SHA")
+          if [ -n "$run" ]; then
+            echo "CI run $run already proved this tree."
+            echo "run=$run" >> "$GITHUB_OUTPUT"
+          fi
+
+  offline-cli:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.run == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify CI refuses incomplete evidence
+        shell: bash
+        run: scripts/ci/check-required-jobs | tee -a "$GITHUB_STEP_SUMMARY"
+      - id: source
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+      - name: Prove both real CLIs (tree ${{ steps.source.outputs.tree }})
+        shell: bash
+        run: |
+          scripts/offline-cli/run | tee offline-cli.jsonl
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: offline-cli-evidence-${{ github.run_attempt }}
+          path: offline-cli.jsonl
+          if-no-files-found: ignore
 
   test:
-    needs: tested
+    needs: [tested, offline-cli]
     if: ${{ !cancelled() && needs.tested.outputs.run == '' }}
     uses: ./.github/workflows/test.yml
     with:
       shards: ${{ inputs.shards || '["look","browser","rest"]' }}
+      offline-proof-passed: ${{ needs.offline-cli.result == 'success' }}
 
   # The next minor version after the latest stable release, with the run number: 0.27.0-beta.412.
   version:
@@ -73,8 +94,8 @@ jobs:
           echo "version=$major.$((minor + 1)).0-beta.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
 
   prerelease:
-    needs: [version, tested, test]
-    if: ${{ !cancelled() && needs.version.result == 'success' && (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.tested.outputs.run != '')) }}
+    needs: [version, tested, offline-cli, test]
+    if: ${{ !cancelled() && needs.version.result == 'success' && ((needs.offline-cli.result == 'success' && needs.test.result == 'success') || (needs.tested.result == 'success' && needs.tested.outputs.run != '')) }}
     # Apple silicon: the tarball's Java runtime is the build machine's.
     runs-on: macos-15
     permissions:
@@ -92,14 +113,18 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
-        run: gh release create "v$VERSION" build/dist/* install.sh --target "$GITHUB_SHA" --title "Ants $VERSION" --generate-notes --prerelease
+        run: |
+          git push origin "$GITHUB_SHA:refs/tags/v$VERSION"
+          gh release create "v$VERSION" build/dist/* install.sh --verify-tag --title "Ants $VERSION" --generate-notes --prerelease
 
   image:
     needs: [version, prerelease]
     if: ${{ !cancelled() && needs.prerelease.result == 'success' }}
     permissions:
+      actions: read
       contents: read
       packages: write
     uses: ./.github/workflows/image.yml
     with:
       version: ${{ needs.version.outputs.version }}
+      source-sha: ${{ github.sha }}

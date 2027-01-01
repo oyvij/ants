@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Build while online, then run each proof with loopback and a fresh container.
+set -euo pipefail
+if [[ "${1:-}" == --help ]]; then
+    echo "Usage: $0 (builds the proof image, then tests both CLIs with Docker networking disabled)"
+    exit 0
+fi
+cd "$(dirname "$0")"
+image=ants-offline-cli-proof
+docker build --tag "$image" .
+isolated() {
+    docker run --rm --init --network none --pull never \
+        --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,exec \
+        --mount "type=bind,src=$PWD,dst=/proof,readonly" "$image" \
+        timeout --kill-after=5s 150s python3 -B /proof/prove.py "$@"
+}
+
+for provider in claude codex; do
+    status=0
+    output=$(isolated "$provider" /deliberately-absent) || status=$?
+    printf '%s\n' "$output"
+    if [[ "$status" != 1 ]] || ! jq -e --arg provider "$provider" \
+        '.failure == ("required binary missing or not executable: " + $provider)' <<< "$output" > /dev/null; then
+        echo "$provider did not refuse the absent binary as expected" >&2
+        exit 1
+    fi
+done
+# Evaluate each real binary even if its counterpart fails.
+status=0
+for provider in claude codex; do
+    exit_code=0
+    output=$(isolated "$provider" "/usr/local/bin/$provider") || exit_code=$?
+    printf '%s\n' "$output"
+    case "$exit_code" in
+        0)
+            if ! jq -e -s --arg provider "$provider" \
+                'any(.[]; .provider == $provider and .status == "passed")' <<< "$output" > /dev/null; then
+                echo "$provider exited without completing the core proof" >&2
+                status=1
+            fi
+            ;;
+        124|137)
+            jq -nc --arg provider "$provider" '{provider: $provider, failure: "isolated proof timed out"}'
+            status=1
+            ;;
+        *) status=1 ;;
+    esac
+done
+exit "$status"

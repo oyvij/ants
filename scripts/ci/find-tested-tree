@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Print the successful CI run that exercised all required jobs on this commit's tree.
+set -euo pipefail
+if [[ "${1:-}" == --help ]]; then
+    echo "Usage: $0 COMMIT (requires GITHUB_REPOSITORY and authenticated gh)"
+    exit 0
+fi
+tree() { gh api "repos/$GITHUB_REPOSITORY/git/commits/$1" --jq .tree.sha; }
+want=$(tree "$1")
+gate="$(dirname "$0")/has-required-jobs.jq"
+runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --status success --limit 100 \
+    --json databaseId,headSha --jq '.[] | "\(.databaseId) \(.headSha)"')
+while read -r run sha; do
+    [[ -n "$run" ]] || continue
+    candidate=$(tree "$sha")
+    [[ "$candidate" == "$want" ]] || continue
+    jobs=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=all&per_page=100")
+    verdict=$(jq --arg tree "$want" -f "$gate" <<< "$jobs")
+    if [[ "$verdict" == true ]]; then
+        echo "$run"
+        break
+    fi
+done <<< "$runs"
