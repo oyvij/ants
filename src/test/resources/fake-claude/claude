@@ -20,22 +20,30 @@
 dir=$(cd "$(dirname "$0")" && pwd)
 if [ "$1" = --help ]; then cat "$dir/help" 2>/dev/null; exit 0; fi
 if [ "$1 $2" = "auth status" ]; then cat "$CLAUDE_CONFIG_DIR/auth-status.json" 2>/dev/null || { echo '{"loggedIn":false,"authMethod":"none"}'; exit 1; }; exit 0; fi
-session= previous= config=
-for arg; do case $previous in --session-id|--resume) session=$arg ;; --mcp-config) config=$arg ;; esac; previous=$arg; done
+session= previous= config= mode=start
+for arg; do case $previous in --session-id) session=$arg ;; --resume) session=$arg; mode=resume ;; --mcp-config) config=$arg ;; esac; previous=$arg; done
 IFS= read -r prompt
-skill=$(printf '%s' "$prompt" | sed -nE 's#.*"(content|text)":"/([A-Za-z0-9_.:-]+).*#\2#p')
-mkdir -p "$dir/launches" "$dir/skills" "$dir/claims"
-case " $* " in *" mcp__ants__*"[,\ ]*) skill=process-builder; case " $* " in *"# You are the Script editor's helper"*) skill=script-helper ;; *"# You are the Template Builder"*) skill=template-builder ;; esac ;; esac
-if [ "$skill" = process-builder ] || [ "$skill" = script-helper ] || [ "$skill" = template-builder ]; then :
-elif [ -n "$skill" ]; then printf '%s' "$skill" > "$dir/skills/$session"
-elif [ -n "$session" ] && [ -e "$dir/skills/$session" ]; then skill=$(cat "$dir/skills/$session")
-elif [ -n "$ANTS_TASK" ]; then skill=$ANTS_TASK; [ -n "$session" ] && printf '%s' "$skill" > "$dir/skills/$session"
-else skill=so-far; fi
-calls=0 n=1
-# Launches at once claim their numbers by creating a file with noclobber, which bash opens O_EXCL. Not with mkdir:
-# uutils' mkdir (Ubuntu 25.10 and later) can succeed for two at once, which then share and overwrite one record.
-while ! (set -C; : > "$dir/claims/$skill.$n") 2>/dev/null; do n=$((n + 1)); done
-launch=$dir/launches/$skill.$n
+# Assignment cases use the same fixture keys regardless of the CLI prompt format.
+if [ -d "$dir/assignments" ]; then
+    source "$dir/fake-assignment.sh"
+    assignment_launch "$session" "$mode"
+else
+    skill=$(printf '%s' "$prompt" | sed -nE 's#.*"(content|text)":"/([A-Za-z0-9_.:-]+).*#\2#p')
+    mkdir -p "$dir/launches" "$dir/skills" "$dir/claims"
+    case " $* " in *" mcp__ants__*"[,\ ]*) skill=process-builder; case " $* " in *"# You are the Script editor's helper"*) skill=script-helper ;; *"# You are the Template Builder"*) skill=template-builder ;; esac ;; esac
+    if [ "$skill" = process-builder ] || [ "$skill" = script-helper ] || [ "$skill" = template-builder ]; then :
+    elif [ -n "$skill" ]; then printf '%s' "$skill" > "$dir/skills/$session"
+    elif [ -n "$session" ] && [ -e "$dir/skills/$session" ]; then skill=$(cat "$dir/skills/$session")
+    elif [ -n "$ANTS_TASK" ]; then skill=$ANTS_TASK; [ -n "$session" ] && printf '%s' "$skill" > "$dir/skills/$session"
+    else skill=so-far; fi
+    n=1
+    # Launches at once claim their numbers by creating a file with noclobber, which bash opens O_EXCL. Not with mkdir:
+    # uutils' mkdir (Ubuntu 25.10 and later) can succeed for two at once, which then share and overwrite one record.
+    while ! (set -C; : > "$dir/claims/$skill.$n") 2>/dev/null; do n=$((n + 1)); done
+    launch=$dir/launches/$skill.$n
+    script=$dir/sessions/$skill.$n.jsonl
+    [ -e "$script" ] || script=$dir/sessions/$skill.jsonl
+fi
 mkdir "$launch"
 printf '%s\n' "$@" > "$launch/argv"
 env > "$launch/env"
@@ -50,12 +58,18 @@ pwd >> "$dir/launches.log"
 trap 'touch "$launch/killed"; exit 143' TERM
 replay() { printf '%s\n' "${1%\}},\"isReplay\":true}"; }
 replay "$prompt"
-script=$dir/sessions/$skill.$n.jsonl
-[ -e "$script" ] || script=$dir/sessions/$skill.jsonl
+calls=0
+if [ -d "$dir/assignments" ]; then
+    await_assignment_script
+fi
 while IFS= read -r line <&3; do
     line=${line//\$SESSION/$session}
     case $line in
-        "wait "*) while [ ! -e "$dir/${line#wait }" ]; do sleep 0.05; done ;;
+        "wait "*) if [ -d "$dir/assignments" ]; then
+            await_assignment_gate "${line#wait }"
+        else
+            while [ ! -e "$dir/${line#wait }" ]; do sleep 0.05; done
+        fi ;;
         read) IFS= read -r message && printf '%s\n' "$message" >> "$launch/stdin" &&
             case $message in *'"type":"control_request"'*) ;; *) replay "$message" ;; esac ;;
         "stderr "*) printf '%s\n' "${line#stderr }" >&2 ;;

@@ -9,22 +9,30 @@
 # exits 1, as codex does; SIGTERM leaves ./launches/<skill>.<n>/killed. An `--output-schema` with `if`, `then`, `else` or
 # `not` is refused, as codex's strict mode refuses it.
 dir=$(cd "$(dirname "$0")" && pwd)
-thread= schema= previous=
+thread= schema= previous= mode=start
 for arg; do
-    [ "$previous" = resume ] && thread=$arg
+    [ "$previous" = resume ] && { thread=$arg; mode=resume; }
     [ "$previous" = --output-schema ] && schema=$arg
     previous=$arg
 done
 prompt=$(cat)
-skill=$(basename "$(printf '%s' "$prompt" | sed -n 's|.*Follow the Skill in \(.*\)/SKILL.md for.*|\1|p')")
-mkdir -p "$dir/launches" "$dir/skills" "$dir/claims"
 [ -n "$thread" ] || thread=thread-$$-$RANDOM
-if [ -n "$skill" ]; then printf '%s' "$skill" > "$dir/skills/$thread"
-else skill=$(cat "$dir/skills/$thread"); fi
-n=1
-# Claimed with noclobber, as the fake claude does: uutils' mkdir can succeed for two launches at once.
-while ! (set -C; : > "$dir/claims/$skill.$n") 2>/dev/null; do n=$((n + 1)); done
-launch=$dir/launches/$skill.$n
+# Assignment cases use the same fixture keys regardless of the CLI prompt format.
+if [ -d "$dir/assignments" ]; then
+    source "$dir/fake-assignment.sh"
+    assignment_launch "$thread" "$mode"
+else
+    skill=$(basename "$(printf '%s' "$prompt" | sed -n 's|.*Follow the Skill in \(.*\)/SKILL.md for.*|\1|p')")
+    mkdir -p "$dir/launches" "$dir/skills" "$dir/claims"
+    if [ -n "$skill" ]; then printf '%s' "$skill" > "$dir/skills/$thread"
+    else skill=$(cat "$dir/skills/$thread"); fi
+    n=1
+    # Claimed with noclobber, as the fake claude does: uutils' mkdir can succeed for two launches at once.
+    while ! (set -C; : > "$dir/claims/$skill.$n") 2>/dev/null; do n=$((n + 1)); done
+    launch=$dir/launches/$skill.$n
+    script=$dir/sessions/$skill.$n.jsonl
+    [ -e "$script" ] || script=$dir/sessions/$skill.jsonl
+fi
 mkdir "$launch"
 printf '%s\n' "$@" > "$launch/argv"
 env > "$launch/env"
@@ -39,12 +47,17 @@ if [ -n "$schema" ] && grep -Eq '"(if|then|else|not)":' "$schema"; then
     echo '{"type":"turn.failed","error":{"message":"Invalid schema for response_format"}}'
     exit 1
 fi
-script=$dir/sessions/$skill.$n.jsonl
-[ -e "$script" ] || script=$dir/sessions/$skill.jsonl
+if [ -d "$dir/assignments" ]; then
+    await_assignment_script
+fi
 while IFS= read -r line <&3; do
     line=${line//\$SESSION/$thread}
     case $line in
-        "wait "*) while [ ! -e "$dir/${line#wait }" ]; do sleep 0.05; done ;;
+        "wait "*) if [ -d "$dir/assignments" ]; then
+            await_assignment_gate "${line#wait }"
+        else
+            while [ ! -e "$dir/${line#wait }" ]; do sleep 0.05; done
+        fi ;;
         "stderr "*) printf '%s\n' "${line#stderr }" >&2 ;;
         "exit "*) exit "${line#exit }" ;;
         *) printf '%s\n' "$line" ;;
