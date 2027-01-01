@@ -458,6 +458,8 @@ class FakeCodex {
         Files.copy(javaClass.getResourceAsStream("/fake-codex/codex")!!, command)
         command.toFile().setExecutable(true)
         dir.resolve("sessions").createDirectories()
+        AntsTest.home.resolve("codex").createDirectories().resolve("account-status.json")
+            .writeText("""{"account":{"type":"chatgpt","planType":"plus"},"requiresOpenaiAuth":true}""")
     }
 
     fun session(skill: String, vararg lines: String) = dir.resolve("sessions/$skill.jsonl").writeText(lines.joinToString("\n", postfix = "\n"))

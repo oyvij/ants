@@ -5,7 +5,7 @@
 @param passwordFromEnv: Boolean
 @param keepOpen: Boolean = false
 @param keyFile: String = ""
-@param login: ants.ClaudeLogin
+@param subscriptions: List<Pair<ants.Subscription, String>>
 @param home: String
 @param address: String
 @param update: ants.UpdateNotice
@@ -37,26 +37,22 @@
 @if(message != null)<p role="alert">$unsafe{ants.Transcript.inline(message)}</p>@endif
 <form method="post" action="/settings" id="settings" class="settings" data-posted="${posted}">
     <input type="hidden" name="${_csrf.parameterName}" value="${_csrf.token}">
-    <div class="grid2"><div class="card"><h3>Claude login</h3>
-        <div class="kv"><span class="k">Status</span><span>@if(login.loggedIn)<span class="pill p-ready">Logged in</span> ${login.method}@else<span class="pill p-failed">Not logged in</span>@endif</span>
-            <span class="k">Config folder</span><span><code>${login.folder.toString()}</code></span>
-            <span class="k">Usage</span><span>@if(login.usage.isEmpty())<span class="muted small">No usage reported yet; it shows after an Agent Task runs.</span>@else
-@for(usage in login.usage)<div class="meter"><span>${usage.window}</span><div class="track"><div class="fill${if (usage.percent > 75) " hot" else ""}" style="width:${usage.percent}%"></div></div><b>${usage.percent}%</b></div>@endfor
-@if(login.resets.isNotEmpty())<div class="help">${login.resets}</div>@endif@endif</span></div>
-@if(login.apiKeySource != null)
-        <p role="alert">An API key is in use (apiKeySource: ${login.apiKeySource}). Agents run on the subscription login only:
-            remove the key from Ants' Claude login and log in again.</p>
+@if(subscriptions.all { it.first.version == null })
+    <p>Connect Claude Code or Codex to run Agent Tasks configured for that provider. You can still edit Processes, inspect past Runs and use non-AI Tasks. <a href="#commands">Set up a CLI</a>.</p>
 @endif
-        <div class="subsec"><b class="small">Log in again</b><div class="help">Agents run on Ants' own Claude login, never yours. Run this in a terminal, then press <b>Check login</b>.</div>
-            <div class="cmd"><code>${login.command}</code><button type="button" data-copy>Copy</button></div>
-            <button name="action" value="login">Check login</button></div>
+    <div class="grid2">
+@for((subscription, repair) in subscriptions)
+        @template.subscription(subscription = subscription, repair = repair)
+@endfor
+    </div>
+    <div class="grid2"><div class="card"><h3>Agent Tasks</h3>
         <div class="subsec"><label class="small" for="agent-tasks">Agent Tasks at once</label><div class="help">Live CLI processes across all Runs. More wait as <b>Queued</b>.</div>
             <input type="number" min="1" id="agent-tasks" name="agent-tasks" value="${form.agentTasks}" placeholder="e.g. 3" class="num"></div>
         <div class="subsec"><label class="small" for="subagent-depth">Subagent depth</label><div class="help">How deep claude's Subagents may nest. At 1 a Task's Subagents start none of their own.</div>
             <input type="number" min="1" id="subagent-depth" name="subagent-depth" value="${form.subagentDepth}" placeholder="e.g. 1" class="num"></div>
         <div class="subsec"><label class="small" for="retries">Retries</label><div class="help">How often a <b>[failed]</b> Agent Task retries one level up before it waits on you. 3 when empty.</div>
             <input type="number" min="0" id="retries" name="retries" value="${form.retries}" placeholder="e.g. 3" class="num"></div></div>
-    <div class="card"><h3>Commands</h3>
+    <div class="card" id="commands"><h3>Commands</h3>
 @for(cli in Settings.CLIS)
         <div class="fld"><label class="f" for="${cli}.path">${cli}</label><input class="mono" id="${cli}.path" name="${cli}.path" value="${form.paths[cli]}" placeholder="e.g. /opt/homebrew/bin/${cli}"></div>
 @endfor

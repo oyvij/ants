@@ -187,6 +187,13 @@ class Cli:
             self.pending.append(event)
 
 
+def read_stdout(cli):
+    lines = []
+    while (line := cli.events.get(timeout=WAIT)) is not None:
+        lines.append(line)
+    return "".join(lines)
+
+
 class Proof:
     def __init__(self, provider, binary, root):
         self.provider = provider
@@ -228,6 +235,84 @@ class Proof:
                         else f"codex-cli {CLI_VERSIONS['codex']}")
             check(version and version.strip() == expected, f"wrong binary or version: expected {expected}")
             record(provider=self.provider, version=expected)
+
+    def subscription_status(self):
+        # Use the same metadata commands Ants uses, with distinct personal and Ants homes.
+        env = self.env
+        folder = self.root / "ants-subscription"
+        personal = self.root / "personal-status"
+        folder.mkdir()
+        personal.mkdir()
+        self.env = {name: value for name, value in env.items()
+                    if name not in {"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY"}}
+        self.env["HOME"] = str(personal)
+        try:
+            if self.provider == "claude":
+                self.env["CLAUDE_CONFIG_DIR"] = str(folder)
+                personal_claude = personal / ".claude"
+                personal_claude.mkdir()
+                stored_login = {"claudeAiOauth": {
+                    "accessToken": "ants-synthetic", "refreshToken": "ants-synthetic",
+                    "expiresAt": 2524608000000, "scopes": ["user:inference", "user:profile"],
+                    "subscriptionType": "max", "rateLimitTier": "default_claude_max_5x",
+                }}
+                (personal_claude / ".credentials.json").write_text(json.dumps(stored_login))
+                self.endpoint.begin("subscription-signed-out")
+                with Cli(self, [self.binary, "auth", "status", "--json"], "subscription-signed-out") as cli:
+                    cli.wait({1})
+                    data = json.loads(read_stdout(cli))
+                    check(data.get("configDirectory") == str(folder) and data.get("loggedIn") is False
+                          and data.get("authMethod") == "none", "Claude status didn't report the signed-out Ants home")
+                self.verify_status_requests("subscription-signed-out")
+
+                phase = "subscription-stored-login"
+                self.endpoint.begin(phase)
+                (folder / ".credentials.json").write_text(json.dumps(stored_login))
+                with Cli(self, [self.binary, "auth", "status", "--json"], phase) as cli:
+                    cli.wait({0})
+                    data = json.loads(read_stdout(cli))
+                    check(data.get("configDirectory") == str(folder) and data.get("loggedIn") is True
+                          and data.get("authMethod") == "claude.ai" and data.get("subscriptionType") == "max",
+                          "Claude didn't report the synthetic subscription in the Ants home")
+                self.verify_status_requests(phase)
+            else:
+                self.env["CODEX_HOME"] = str(folder)
+                personal_codex = personal / ".codex"
+                personal_codex.mkdir()
+                api_key_login = {"auth_mode": "apikey", "OPENAI_API_KEY": "ants-synthetic"}
+                (personal_codex / "auth.json").write_text(json.dumps(api_key_login))
+                args = [self.binary, "-c", "check_for_update_on_startup=false", "-c", "features.plugins=false",
+                        "-c", "features.daemon_updates=false", "-c", "features.daemon_auto_start=false",
+                        "-c", "features.remote_plugin=false", "-c", "analytics.enabled=false",
+                        "-c", "feedback.enabled=false", "app-server", "--listen", "stdio://"]
+                phase = "subscription-signed-out"
+                self.endpoint.begin(phase)
+                with Cli(self, args, phase) as cli:
+                    init = cli.request("initialize", {"clientInfo": {"name": "ants", "version": "1"}})
+                    check(init.get("codexHome") == str(folder), "App Server used a different Codex home")
+                    cli.send({"method": "initialized"})
+                    status = cli.request("account/read", {"refreshToken": False})
+                    check(status.get("requiresOpenaiAuth") is True and status.get("account") is None,
+                          "Codex didn't report a signed-out Ants home")
+                    cli.proc.stdin.close()
+                    cli.wait({0})
+                self.verify_status_requests(phase)
+
+                phase = "subscription-api-key"
+                self.endpoint.begin(phase)
+                (folder / "auth.json").write_text(json.dumps(api_key_login))
+                with Cli(self, [self.binary, "login", "status"], phase) as cli:
+                    cli.wait({0})
+                    check(any(line.startswith("API key configured") for line in
+                              (read_stdout(cli) + (self.root / f"{phase}.stderr").read_text()).splitlines()),
+                          "Codex didn't identify API-key billing")
+                self.verify_status_requests(phase)
+        finally:
+            self.env = env
+
+    def verify_status_requests(self, phase):
+        check(self.endpoint.failure is None and self.endpoint.calls == 0, f"{phase}: status contacted the model fixture")
+        record(phase=phase, provider=self.provider, home_verified=True, model_requests=self.endpoint.calls)
 
     def result(self, phase):
         result = {"outcome": "done", "summary": phase, "output": {"file": "proof.txt"}}
@@ -376,6 +461,7 @@ def main():
         proof = Proof(args.provider, args.binary, root)
         try:
             proof.version()
+            proof.subscription_status()
             getattr(proof, args.provider)()
         except RuntimeError as failure:
             record(provider=args.provider, failure=str(failure))

@@ -19,7 +19,16 @@
 # content, and appends the server's response to $launch/mcp.
 dir=$(cd "$(dirname "$0")" && pwd)
 if [ "$1" = --help ]; then cat "$dir/help" 2>/dev/null; exit 0; fi
-if [ "$1 $2" = "auth status" ]; then cat "$CLAUDE_CONFIG_DIR/auth-status.json" 2>/dev/null || { echo '{"loggedIn":false,"authMethod":"none"}'; exit 1; }; exit 0; fi
+if [ "$1" = --version ]; then cat "$dir/version" 2>/dev/null || echo '2.1.358 (Claude Code)'; exit 0; fi
+if [ "$1 $2" = "auth status" ]; then
+    printf '%s\n' "$CLAUDE_CONFIG_DIR" >> "$dir/status-homes"
+    if [ ! -f "$CLAUDE_CONFIG_DIR/auth-status.json" ]; then
+        printf '{"loggedIn":false,"authMethod":"none","configDirectory":"%s"}\n' "$CLAUDE_CONFIG_DIR"
+        exit 1
+    fi
+    cat "$CLAUDE_CONFIG_DIR/auth-status.json"
+    exit 0
+fi
 session= previous= config= mode=start
 for arg; do case $previous in --session-id) session=$arg ;; --resume) session=$arg; mode=resume ;; --mcp-config) config=$arg ;; esac; previous=$arg; done
 IFS= read -r prompt

@@ -56,7 +56,7 @@ class Home(
 
     /**
      * The Ready mark of each listed Process as HTML, Home's, or the Processes list's for [list], sent once their pre-Run
-     * checks are all done: each can ask git, gh and claude, so the page shows first with a spinner in each mark.
+     * checks are all done: each can check git, gh and subscription status, so the page shows first with a spinner in each mark.
      */
     // ponytail: checked again on each stream reconnect (a minute); cache the marks if the remotes mind.
     fun ready(list: Boolean): Part {
