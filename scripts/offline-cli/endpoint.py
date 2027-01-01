@@ -92,7 +92,12 @@ class Endpoint:
         elif step != 1:
             raise FixtureError("unexpected extra model request")
 
-        if phase == "resume" or (phase == "work" and step == 2):
+        if phase == "restricted":
+            expected_tools = {"StructuredOutput"} if claude else set()
+            if {tool.get("name") for tool in request.get("tools", [])} != expected_tools:
+                raise FixtureError("restricted Assignment exposed unexpected tools")
+
+        if phase in {"resume", "restricted"} or (phase == "work" and step == 2):
             result = proof.result(phase)
             if claude:
                 tool = next((tool for tool in request.get("tools", []) if tool["name"] == "StructuredOutput"), None)

@@ -135,11 +135,7 @@ class Subscriptions(
         }
         if (usesKey == true) return Account(SubscriptionAuth.UNSUPPORTED, null, "CLI authentication status")
 
-        val args = listOf("-c", "check_for_update_on_startup=false", "-c", "features.plugins=false",
-            "-c", "features.daemon_updates=false", "-c", "features.daemon_auto_start=false",
-            "-c", "features.remote_plugin=false", "-c", "analytics.enabled=false", "-c", "feedback.enabled=false",
-            "app-server", "--listen", "stdio://")
-        return probe(launcher.cli("codex", home, args)) { process ->
+        return probe(launcher.cli("codex", home, APP_SERVER_ARGS)) { process ->
             val output = process.inputReader()
             val input = process.outputWriter()
             fun send(message: Map<String, Any>) {
@@ -157,18 +153,8 @@ class Subscriptions(
             send(mapOf("method" to "initialized"))
             send(mapOf("id" to 2, "method" to "account/read", "params" to mapOf("refreshToken" to false)))
             val status = response(2) ?: return@probe null
-            val account = status.path("account")
-            val plan = account.path("planType").stringValue("")
-            val requiresAuth = status.path("requiresOpenaiAuth")
-            val auth = when {
-                !requiresAuth.isBoolean -> SubscriptionAuth.UNKNOWN
-                !requiresAuth.asBoolean() -> SubscriptionAuth.UNSUPPORTED
-                account.isNull -> SubscriptionAuth.SIGNED_OUT
-                !account.path("type").isString -> SubscriptionAuth.UNKNOWN
-                account.path("type").stringValue() != "chatgpt" || plan == "free" -> SubscriptionAuth.UNSUPPORTED
-                plan !in CODEX_PLANS -> SubscriptionAuth.UNKNOWN
-                else -> SubscriptionAuth.SUBSCRIPTION
-            }
+            val plan = status.path("account").path("planType").stringValue("")
+            val auth = codexSubscriptionAuth(status)
             Account(auth, plan.takeIf { auth == SubscriptionAuth.SUBSCRIPTION }, "App Server · account status")
         }
     }
@@ -246,10 +232,30 @@ class Subscriptions(
         val CODEX_VERSION = Regex("""codex-cli (\d+)\.(\d+)\.(\d+)""")
         val CLAUDE_VERSION = Regex("""(\d+)\.(\d+)\.(\d+) \(Claude Code\)""")
         val CLAUDE_PLANS = setOf("pro", "max", "ultra", "team", "enterprise")
-        val CODEX_PLANS = setOf("go", "plus", "pro", "prolite", "promax", "team", "business", "enterprise", "edu", "edu_plus", "edu_pro")
         val ENV_NAME = Regex("[A-Za-z_][A-Za-z_0-9]*")
     }
 }
+
+internal val APP_SERVER_ARGS = listOf("-c", "check_for_update_on_startup=false", "-c", "features.plugins=false",
+    "-c", "features.daemon_updates=false", "-c", "features.daemon_auto_start=false", "-c", "features.remote_plugin=false",
+    "-c", "analytics.enabled=false", "-c", "feedback.enabled=false", "app-server", "--listen", "stdio://")
+
+internal fun codexSubscriptionAuth(status: JsonNode): SubscriptionAuth {
+    val account = status.path("account")
+    val plan = account.path("planType").stringValue("")
+    val requiresAuth = status.path("requiresOpenaiAuth")
+    return when {
+        !requiresAuth.isBoolean -> SubscriptionAuth.UNKNOWN
+        !requiresAuth.asBoolean() -> SubscriptionAuth.UNSUPPORTED
+        account.isNull -> SubscriptionAuth.SIGNED_OUT
+        !account.path("type").isString -> SubscriptionAuth.UNKNOWN
+        account.path("type").stringValue() != "chatgpt" || plan == "free" -> SubscriptionAuth.UNSUPPORTED
+        plan !in CODEX_PLANS -> SubscriptionAuth.UNKNOWN
+        else -> SubscriptionAuth.SUBSCRIPTION
+    }
+}
+
+private val CODEX_PLANS = setOf("go", "plus", "pro", "prolite", "promax", "team", "business", "enterprise", "edu", "edu_plus", "edu_pro")
 
 enum class SubscriptionAuth(val label: String) {
     SUBSCRIPTION("Logged in"),

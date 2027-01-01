@@ -6,6 +6,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createFile
+import kotlin.io.path.deleteExisting
 import kotlin.io.path.readLines
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -35,6 +36,149 @@ class AssignmentParityTest : AntsTest() {
 
     @Test
     fun `Codex shows malformed Results and unexpected fixture requests as Task failures`() = failures("codex")
+
+    @Test
+    fun `a restricted Codex Assignment sends its typed Result to the next Task`() = restrictedAssignment("codex")
+
+    @Test
+    fun `a restricted Claude Assignment sends its typed Result to the next Task`() = restrictedAssignment("claude")
+
+    private fun restrictedAssignment(aiProvider: String) {
+        val sourceMap = home.resolve("test-source-map.md").also { it.writeText("# Source map\n") }
+        instruct("work", "Use the metric system.\n")
+        val cli = restrictedFixture(aiProvider, """source-maps:
+  work: $sourceMap
+profiles:
+  work:
+    vault: notes
+    source-map: work
+    verbosity: brief
+""")
+        val run = start("assignment-parity", "restricted", profile = "work")
+        val plan = AssignmentKey(run, "plan")
+        val invalid = cli.result("""{"items":42}""")
+        val valid = cli.result("""{"items":["a","b"]}""")
+        if (aiProvider == "claude") cli.session(plan, invalid + "read" + valid)
+        else {
+            cli.session(plan, invalid)
+            cli.session(plan, valid, resume = true)
+        }
+        for ((index, size) in listOf(12, 34).withIndex()) {
+            cli.session(AssignmentKey(run, "measure", "measure-${index + 1}"), cli.result("""{"size":$size}"""))
+        }
+        val report = AssignmentKey(run, "report")
+        cli.session(report, cli.result("{}"))
+        cli.ready()
+        completed(run)
+        val handOff = cli.prompt(plan)
+        assertContains(handOff, """"batch":"restricted"""")
+        assertContains(handOff, "Use the metric system.")
+        assertContains(handOff, "brief verbosity")
+        assertContains(handOff, "Vault is $vaultPath")
+        assertContains(handOff, "Source map is $sourceMap")
+        assertContains(handOff, "Answer History is ${home.resolve("answer-history")}")
+        val received = JsonMapper.shared().readValue(cli.prompt(report).substringAfterLast("\n\n"), Map::class.java)
+        assertEquals(mapOf("first" to 12, "second" to 34), received)
+        val transcript = browser.get("/runs/$run/tasks/plan/transcript").body
+        assertContains(transcript, "Assignment complete.")
+        assertContains(transcript, "Your Result is invalid")
+        if (aiProvider == "codex") {
+            assertContains(cli.argv(plan), "app-server")
+            assertEquals(cli.pidNumber(plan), cli.pidNumber(plan, 2))
+        }
+    }
+
+    @Test
+    fun `restricted Codex failures clean up their processes while another Task completes`() {
+        val cli = restrictedFixture("codex")
+        val healthy = start("assignment-parity", "healthy")
+        val malformed = start("assignment-parity", "malformed")
+        val crashed = start("assignment-parity", "crashed")
+        val good = AssignmentKey(healthy, "plan")
+        val bad = AssignmentKey(malformed, "plan")
+        val crash = AssignmentKey(crashed, "plan")
+        val report = AssignmentKey(healthy, "report")
+        cli.session(good, listOf("foreign completion", "wait finish-restricted") + cli.result("""{"items":["a","b"]}"""))
+        cli.session(bad, listOf("wait fail-restricted", "bad JSON", "wait never"))
+        cli.session(crash, listOf("wait fail-restricted", "exit 7"))
+        cli.session(AssignmentKey(healthy, "measure", "measure-1"), cli.result("""{"size":45}"""))
+        cli.session(AssignmentKey(healthy, "measure", "measure-2"), cli.result("""{"size":67}"""))
+        cli.session(report, cli.result("{}"))
+        cli.ready()
+
+        val keys = listOf(good, bad, crash)
+        eventually { keys.forEach { assertContains(cli.prompt(it), """"batch":""") } }
+        assertEquals(3, keys.map(cli::sessionId).toSet().size)
+        val (goodPid, badPid, crashPid) = keys.map(cli::pid)
+        assertTrue(goodPid.isAlive && badPid.isAlive && crashPid.isAlive)
+        cli.release("fail-restricted")
+        assertContains(browser.get(notification(malformed)).body, "Codex App Server sent a malformed session event.")
+        assertContains(browser.get(notification(crashed)).body, "Codex App Server exited with code 7.")
+        eventually { assertFalse(badPid.isAlive || crashPid.isAlive) }
+        assertTrue(goodPid.isAlive)
+        assertFalse(cli.launched(AssignmentKey(malformed, "report")) || cli.launched(AssignmentKey(crashed, "report")))
+        cli.release("finish-restricted")
+        completed(healthy)
+        assertFalse(goodPid.isAlive)
+        assertEquals(mapOf("first" to 45, "second" to 67),
+            JsonMapper.shared().readValue(cli.prompt(report).substringAfterLast("\n\n"), Map::class.java))
+    }
+
+    @Test
+    fun `restricted Codex refuses tools and won't retry through exec`() {
+        val cli = restrictedFixture("codex")
+        val requested = start("assignment-parity", "unexpected tool")
+        val plan = AssignmentKey(requested, "plan")
+        // The registered child is itself the protocol boundary. A server-side request violates this route.
+        cli.session(plan, listOf("request tool", "wait never"))
+        cli.ready()
+        assertContains(browser.get(notification(requested)).body, "requested a tool or approval in a restricted Assignment")
+        eventually { assertFalse(ProcessHandle.of(cli.pidNumber(plan)).map(ProcessHandle::isAlive).orElse(false)) }
+        assertContains(cli.argv(plan), "app-server")
+
+        home.resolve("agents/writer.md").writeText("---\ncli: codex\ntools: [Bash]\nsandbox: read-only\n---\nWrite plainly.\n")
+        val configured = start("assignment-parity", "configured tool")
+        assertContains(browser.get(notification(configured)).body, "Restricted Assignment cannot start with tools or Limits.")
+        assertFalse(cli.launched(AssignmentKey(configured, "plan")))
+    }
+
+    @Test
+    fun `Continue rechecks the subscription and refuses to reload an ephemeral Codex thread`() {
+        val cli = restrictedFixture("codex")
+        val run = start("assignment-parity", "continue")
+        val plan = AssignmentKey(run, "plan")
+        cli.session(plan, cli.stuck())
+        cli.ready()
+        val entry = notification(run)
+        assertContains(browser.get(entry).body, "Confirm the measurement.")
+
+        val login = home.resolve("codex/account-status.json")
+        val saved = login.readText()
+        login.deleteExisting()
+        browser.post(entry, mapOf("action" to "continue", "instruction" to "Continue the measurement."))
+        eventually { assertContains(browser.get(entry).body, "Codex: Not logged in.") }
+
+        login.writeText(saved)
+        browser.post(entry, mapOf("action" to "continue", "instruction" to "Continue the measurement."))
+        eventually { assertContains(browser.get(entry).body, "This restricted Codex session cannot be resumed after its process exits.") }
+        assertFalse(cli.launched(plan, 2))
+    }
+
+    private fun restrictedFixture(aiProvider: String, scope: String = ""): Fixture {
+        val cli = fixture(aiProvider, scope)
+        home.resolve("agents/writer.md").writeText("---\ncli: $aiProvider\ntools: []\nsandbox: read-only\n---\nWrite plainly.\n")
+        val xml = javaClass.getResource("/assignment-parity.bpmn")!!.readText()
+            .replace("value=\"draft, notes\"", "value=\"\"")
+            .replace(
+                """<operaton:property name="ants.skills" value="" />""",
+                """<operaton:property name="ants.skills" value="" />
+                  <operaton:property name="ants.restricted-assignment" value="true" />
+                  <operaton:property name="ants.vault" value="true" />
+                  <operaton:property name="ants.answer-history" value="true" />""",
+            )
+        deploy("assignment-parity", xml)
+        return cli
+    }
 
     private fun shippedAssignment(aiProvider: String) {
         val cli = fixture(aiProvider)
@@ -140,12 +284,12 @@ class AssignmentParityTest : AntsTest() {
         assertContains(browser.get("/runs/$run").body, """id="state">Completed<""")
     }
 
-    private fun fixture(aiProvider: String): Fixture {
+    private fun fixture(aiProvider: String, scope: String = ""): Fixture {
         val claude = if (aiProvider == "claude") FakeClaude() else null
         val codex = if (aiProvider == "codex") FakeCodex() else null
         agentTask(
             claude, mapOf("draft" to null, "notes" to null), agent = "cli: $aiProvider\n",
-            extra = "agent-tasks: 4\n" + (codex?.let { "codex:\n  command: [${it.command}]\n" } ?: ""),
+            extra = "agent-tasks: 4\n" + (codex?.let { "codex:\n  command: [${it.command}]\n" } ?: "") + scope,
         )
         home.resolve("agents/writer.md").writeText(
             "---\ncli: $aiProvider\nskills: draft, notes, init-vault, search-knowledge\n---\nWrite plainly.\n",
@@ -162,9 +306,9 @@ class AssignmentParityTest : AntsTest() {
         assertFalse("role=\"alert\"" in page, page)
     }
 
-    private fun start(key: String, prompt: String = ""): String {
+    private fun start(key: String, prompt: String = "", profile: String = ""): String {
         browser.get("/processes/$key")
-        val path = browser.post("/processes/$key/runs", mapOf("prompt" to prompt)).path
+        val path = browser.post("/processes/$key/runs", mapOf("prompt" to prompt, PROFILE to profile)).path
         assertTrue(path.startsWith("/runs/"), path)
         return path.removePrefix("/runs/")
     }
@@ -221,7 +365,13 @@ class AssignmentParityTest : AntsTest() {
         private fun launch(key: AssignmentKey, turn: Int) =
             dir.resolve("assignment-launches/${key.path}/$turn")
 
-        fun launched(key: AssignmentKey) = Files.exists(launch(key, 1))
+        fun launched(key: AssignmentKey, turn: Int = 1) = Files.exists(launch(key, turn))
+
+        fun argv(key: AssignmentKey) = launch(key, 1).resolve("argv").readLines()
+
+        fun pidNumber(key: AssignmentKey, turn: Int = 1) = launch(key, turn).resolve("pid").readText().toLong()
+
+        fun pid(key: AssignmentKey): ProcessHandle = ProcessHandle.of(pidNumber(key)).orElseThrow()
 
         fun prompt(key: AssignmentKey, turn: Int = 1): String {
             val stdin = launch(key, turn).resolve("stdin").readText().trimEnd()

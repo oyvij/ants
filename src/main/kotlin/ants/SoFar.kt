@@ -62,13 +62,25 @@ class SoFar(
         val lines = Transcript.read(file).first.map { runCatching { json.readValue(it, Map::class.java) }.getOrNull() ?: emptyMap<Any, Any>() }
         // A session that gave its Result, or a launch that ended, is still locked until Ants completes the Task: nothing to rewrite.
         if (lines.lastOrNull()?.let { it["type"] == "result" || it.ants("end") } == true) return
-        val since = lines.lastOrNull { it.ants("so-far") || it.ants("launch") }?.let { Instant.parse(it["at"].toString()) } ?: return
+        val launch = lines.indexOfLast { it.ants("launch") }
+        if (launch < 0) return
+        val cli = lines[launch]["cli"]
+        if (cli == "codex") {
+            if (lines.drop(launch + 1).none { it.ants("so-far") })
+                Transcript.Writer(file).ants("so-far", "So far is unavailable for Codex Tasks.")
+            return
+        }
+        if (cli != "claude") return
+        val boundary = lines.indexOfLast { it.ants("launch") && it["cli"] != "claude" }
+        val claudeLines = lines.drop(boundary + 1)
+        val since = claudeLines.last { it.ants("so-far") || it.ants("launch") }.let { Instant.parse(it["at"].toString()) }
         if (Duration.between(maxOf(since, tried[file] ?: since), Instant.now()) < every) return
-        val last = lines.indexOfLast { it.ants("so-far") }
-        val new = lines.drop(last + 1).mapNotNull(::said).joinToString("\n").takeLast(MAX)
+        val last = claudeLines.indexOfLast { it.ants("so-far") }
+        val new = claudeLines.drop(last + 1).mapNotNull(::said).joinToString("\n").takeLast(MAX)
         if (new.isBlank()) return
 
-        val previous = lines.getOrNull(last)?.get("text") ?: "(none yet)"
+        // An older summary may already contain text from a previous provider.
+        val previous = claudeLines.getOrNull(last)?.takeIf { boundary < 0 || it["cli"] == "claude" }?.get("text") ?: "(none yet)"
         val prompt = "Rewrite the So far paragraph of an AI Agent's Task: what it has done and found so far, for the user who " +
             "waits on it, in at most four plain sentences. Answer with the paragraph alone.\n\nSo far until now:\n$previous\n\n" +
             "What the Agent did since, from its Transcript:\n$new\n"
@@ -94,7 +106,7 @@ class SoFar(
         if (result == null || result["is_error"] == true || paragraph.isNullOrEmpty()) return log.warn("So far for $file got no paragraph: $result")
         val tokens = (result["modelUsage"] as? Map<*, *>).orEmpty().values.filterIsInstance<Map<*, *>>()
             .sumOf { usage -> listOf("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens").sumOf { (usage[it] as? Number)?.toLong() ?: 0 } }
-        Transcript.Writer(file).ants("so-far", paragraph, tokens)
+        Transcript.Writer(file).ants("so-far", paragraph, tokens, summaryCli = "claude")
     }
 
     private fun Map<*, *>.ants(subtype: String) = this["type"] == "ants" && this["subtype"] == subtype
@@ -112,8 +124,6 @@ class SoFar(
                 }
             }.joinToString("\n")
             "result" -> (event["structured_output"] as? Map<*, *>)?.let { "Result: ${it["outcome"]}. ${it["summary"]}" }
-            "item.completed" -> codexMessage(event) ?: (event["item"] as? Map<*, *>) // codex
-                ?.takeIf { it["type"] == "command_execution" }?.let { "Tool Shell: " + it["command"].toString().take(200) }
             else -> null
         }?.takeIf(String::isNotBlank)
     }

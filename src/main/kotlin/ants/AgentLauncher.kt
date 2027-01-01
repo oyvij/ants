@@ -18,6 +18,8 @@ import org.springframework.stereotype.Component
 import tools.jackson.databind.json.JsonMapper
 import java.io.BufferedWriter
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.time.Clock
 import java.time.Duration
@@ -66,6 +68,7 @@ class AgentLauncher(
     private val widgetTools: WidgetTools,
     private val scripts: Scripts,
     private val store: SecretStore,
+    @Lazy private val subscriptions: Subscriptions,
     @Lazy private val migration: Migration, // lazy: it deploys through Processes, which reach this launcher
     @Value("\${ants.home}") internal val home: Path,
 ) {
@@ -77,6 +80,11 @@ class AgentLauncher(
     internal val stdins = ConcurrentHashMap<String, Live>() // by key(run, instance(task))
 
     internal fun key(run: String, task: String) = "$run/$task"
+
+    internal fun requireActive(task: LockedExternalTask) {
+        if (poller.isShutdown || runtime.createProcessInstanceQuery().processInstanceId(task.processInstanceId).count() == 0L)
+            throw Stopped()
+    }
     private val usageFile = home.resolve("claude-usage.json")
 
     // ponytail: one pause gate per CLI, not per model, kept in memory; after a restart the held Tasks wait out
@@ -243,7 +251,8 @@ class AgentLauncher(
             val agent = Links(task.extensionProperties::get).agent(catalogue)
             val taskLevel = migration.taskLevel(task, agent.cli)
             val onLevel = reachedLevel(task, agent) ?: agent.firstLevel(taskLevel)
-            nextLevel = agent.ladder.above(onLevel)
+            val restricted = restricted(task)
+            nextLevel = agent.ladder.above(onLevel).takeUnless { restricted }
             val launchLevel = agent.launchLevel(taskLevel, onLevel)
             if (hold(task, agent.cli)) return // keeping its choice for the launch after the reset
             runtime.removeVariablesLocal(task.executionId, listOf(ACTION, INSTRUCTION, SESSION, PERMISSION)) // the choice is used once
@@ -259,13 +268,16 @@ class AgentLauncher(
             // With [RESUME], a Task the flow comes back to, as in a loop, resumes its last session, as one sent back
             // does; the user's Continue and Start fresh choose for themselves.
             val last = Transcript.file(workspace, instance).resolveSibling("session")
-            val again = last.takeIf { resume == null && task.variables[ACTION] == null && (task.extensionProperties[RESUME] == "true" || comment != null) && it.exists() }?.readText()
+            val again = last.takeIf { resume == null && task.variables[ACTION] == null && (task.extensionProperties[RESUME] == "true" || comment != null) && it.exists() }
+                ?.let(::savedSession)?.id
+            val resumed = resume != null || again != null
+            if (resumed) requireSession(last, run, instance, agent.cli, restricted, resume ?: again!!)
             // codex names a new session itself, once it starts ([started]).
             session = session ?: again ?: UUID.randomUUID().toString().takeIf { agent.cli == "claude" }
             transcript = Transcript.Writer(Transcript.file(workspace, instance)).apply { ants("launch", chip = chip(task, agent, launchLevel), item = itemName(runtime.instanceItem(task.executionId, task.activityId))) }
-            session?.let(last::writeText)
-            val started = { id: String -> session = id; last.writeText(id) }
-            val resumed = resume != null || again != null // claude knows the session already
+            if (!resumed) last.deleteIfExists()
+            val started = { id: String -> saveSession(last, run, instance, agent.cli, restricted, id); session = id }
+            if (!resumed && agent.cli == "claude") started(session!!)
             // The user's Continue, or a Send back to a session claude has: their words alone, no hand-off again.
             val continued = resume != null || (comment != null && again != null)
             val result = try {
@@ -409,13 +421,15 @@ class AgentLauncher(
         if (agent.cli == "claude") refuseBareByDefault(agent.cli, workspace)
         val last = Transcript.file(workspace, key).resolveSibling("session")
         val resumed = last.exists()
-        var session = if (resumed) last.readText() else UUID.randomUUID().toString().takeIf { agent.cli == "claude" }
+        val restricted = restricted(held)
+        var session = if (resumed) savedSession(last).id.also { requireSession(last, run, key, agent.cli, restricted, it) }
+        else UUID.randomUUID().toString().takeIf { agent.cli == "claude" }
         val inputs = last.resolveSibling(INPUTS).takeIf { it.exists() }?.let { json.readValue(it.readText(), Map::class.java) }.orEmpty()
             .mapKeys { it.key.toString() }
         val cwd = landing.folder(workspace, key, fresh = true)
         val transcript = Transcript.Writer(Transcript.file(workspace, key)).apply { ants("launch", chip = chip(held, agent, agent.launchLevel(migration.taskLevel(held, agent.cli)))) }
-        session?.let(last::writeText)
-        val started = { id: String -> session = id; last.writeText(id) }
+        val started = { id: String -> saveSession(last, run, key, agent.cli, restricted, id); session = id }
+        if (!resumed && agent.cli == "claude") started(session!!)
         try {
             val first = session(held, key, agent, skill, used, run, workspace, cwd, transcript, session, started, resumed, message, inputs = inputs)
             val result = land(workspace, key, first) { session(held, key, agent, skill, used, run, workspace, cwd, transcript, session, started, true, it, handedOff = false) }
@@ -523,6 +537,20 @@ class AgentLauncher(
         session: String?, started: (String) -> Unit, resume: Boolean, instruction: String?, handedOff: Boolean = !resume, inputs: Map<String, Any?> = inputs(task),
         level: Level = agent.launchLevel(migration.taskLevel(task, agent.cli)),
     ): Map<*, *> {
+        val restricted = restricted(task)
+        if (restricted) {
+            val unsupported = listOfNotNull(
+                "a missing Assignment".takeIf { task.extensionProperties[ASSIGNMENT].isNullOrBlank() },
+                "Skills".takeIf { skill != null || used.isNotEmpty() },
+                "Scripts".takeIf { agent.scripts.isNotEmpty() || !task.extensionProperties[SCRIPTS].isNullOrBlank() },
+                "tools or Limits".takeIf { catalogue.tools(agent).isNotEmpty() || granted(task).isNotEmpty() },
+                "a writable sandbox".takeIf { agent.cli == "codex" && agent.sandbox != "read-only" },
+            )
+            if (unsupported.isNotEmpty()) throw Failed("Restricted Assignment cannot start with ${unsupported.joinToString()}.")
+        }
+        subscriptions.check(agent.cli).startProblem?.let { throw Failed(it) }
+        if (restricted && agent.cli == "codex" && resume)
+            throw Failed("This restricted Codex session cannot be resumed after its process exits. Start fresh to run the Assignment again.")
         // Kept for a Send back that finds no session to resume ([fix]).
         if (handedOff) Transcript.file(workspace, instance).resolveSibling(INPUTS).writeText(json.writeValueAsString(inputs))
         // A called Process's Task uses its top Run's Profile: [run] is the top Run.
@@ -536,14 +564,22 @@ class AgentLauncher(
         val schema = ResultContract.schema(output)
         // A Run with repos picked clones exactly them, so the repos a Result names there go unchecked.
         val repos = source.repos(settings).takeIf { source.picked.isEmpty() && ResultContract.namesRepos(output) }
+        val profile = workspace.resolve("AGENTS.md").takeIf { restricted && handedOff && Files.isRegularFile(it, NOFOLLOW_LINKS) }
+            ?.let { Files.newInputStream(it, NOFOLLOW_LINKS).bufferedReader().use { reader -> reader.readText() } }
         val prompt = if (!handedOff) instruction.orEmpty()
         else handOff(agent.cli, task, skill, used, cwd, vault, source.sourceMap(settings), repos, verbosity) +
+            (if (restricted) "\n\nThis Assignment uses the supplied text and inputs. Local tools and file access are unavailable." else "") +
+            (profile?.let { "\n\nRun Profile instructions:\n$it" } ?: "") +
+            (verbosity?.takeIf { restricted }?.let { "\n\n" + catalogue.verbosityFile.readText() } ?: "") +
             task.extensionProperties[ASSIGNMENT]?.takeIf { skill == null }?.let { "\n\n$it" }.orEmpty() + "\n\n$RANKING" +
             (if (asks) "\n\n$ROUND_PROTOCOL" else "") + "\n\n" + json.writeValueAsString(inputs) + (if (instruction.isNullOrBlank()) "" else "\n\nFrom the user:\n$instruction")
         val judge = Judge(agent.cli, schema, workspace, walkthrough(task), repos)
         // A knowledge Task, one with an `approval` input, may write the Vault only once it holds the user's approval
         // (ADR 0007): until then the Vault is read-only to it, but for Bash. codex can read it without an --add-dir.
         val gated = vault?.takeIf { "approval" in inputs && (inputs["approval"] as? Map<*, *>)?.get("approved") != true }
+        if (restricted && referencedImages(prompt, home).isNotEmpty()) throw Failed("Restricted Assignments do not support image inputs.")
+        if (restricted && agent.cli == "codex")
+            return appServerAssignment(task, instance, agent, run, cwd, transcript, started, prompt, ResultContract.strict(output), judge, level)
         if (agent.cli == "codex") return codex(task, instance, agent, run, workspace, cwd, vault.takeIf { gated == null }, transcript, session, started, prompt, ResultContract.strict(output), judge, level)
         val shared = if (cwd == workspace) emptyList() else listOf("--add-dir", "$workspace") // what an instance's links lead to
         val places = vault?.let { listOf("--add-dir", "$it") }.orEmpty() // the Vault's path goes nowhere else (ADR 0002)
@@ -554,19 +590,22 @@ class AgentLauncher(
         val allowed = protectedCommands.allowed(agentTools)
         val posting = WidgetTools.allowed(agentTools)
         // Every claude Agent is offered PostToWidget, so claude refuses it to one not allowed it and the user decides.
-        val (token, mcp) = protectedCommands.open(workspace, tools + widgetTools.of(posting, run, task.activityId), allowed) // its Protected Commands run in the Run workspace
+        val (token, mcp) = if (restricted) null to """{"mcpServers":{}}"""
+        else protectedCommands.open(workspace, tools + widgetTools.of(posting, run, task.activityId), allowed)
         val process = runCatching {
             val skills = listOfNotNull(skill) + used
             val antsTools = listOfNotNull(RUN_TOOL.takeIf { allowed.isNotEmpty() }) + tools.tools.map { Mcp.CLAUDE_PREFIX + it["name"] } +
                 listOfNotNull(WidgetTools.LIST_RULE, WidgetTools.POST_RULE.takeIf { posting != null })
-            cli(agent.cli, cwd, flags(agent, agentTools, level, cwd, schema, skills, skillsFolder(workspace, instance, skills), session!!, resume, mcp, antsTools, workspace, gated?.let { listOf("Write(/$it/**)", "Edit(/$it/**)") }.orEmpty()) + shared + places)
+            val extras = if (restricted) emptyList() else shared + places
+            cli(agent.cli, cwd, flags(agent, agentTools, level, cwd, schema, skills, skillsFolder(workspace, instance, skills), session!!, resume, mcp, antsTools, workspace, gated?.let { listOf("Write(/$it/**)", "Edit(/$it/**)") }.orEmpty(), restricted) + extras)
                 .taskIdentity(run, task.activityId, instance)
                 .start()
-        }.onFailure { protectedCommands.close(token) }.getOrThrow()
+        }.onFailure { token?.let(protectedCommands::close) }.getOrThrow()
         val stdin = Stdin(process.outputWriter(), name(task), home)
         clis[process] = run
         val stderr = drain(process)
         try {
+            if (restricted) requireActive(task)
             stdin.say(prompt)
             stdins[key(run, instance)] = stdin // only now, so the prompt goes first
             var stopped = false
@@ -577,13 +616,15 @@ class AgentLauncher(
             process.inputReader().forEachLine { line ->
                 transcript.line(line)
                 if (judge.failure != null || stopped || limit != null || (judge.valid != null && !stdin.open)) return@forEachLine
-                val event = runCatching { json.readValue(line, Map::class.java) }.getOrNull() ?: return@forEachLine
+                val event = runCatching { json.readValue(line, Map::class.java) }.getOrNull()
+                    ?: if (restricted) throw Failed("Claude Code sent a malformed session event.") else return@forEachLine
                 if (event["type"] == "user" && event["isReplay"] == true) stdin.read()
                 if (event["type"] == "rate_limit_event") keepUsage(event)
                 if (event["type"] == "assistant") ((event["message"] as? Map<*, *>)?.get("content") as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }
                     .filter { it["type"] == "tool_use" }.forEach { calls[it["id"]] = it["input"] as? Map<*, *> ?: emptyMap<Any, Any>() }
                 // a refusal no allow can help goes on as claude handles it: the Agent hears why, and tries another way
                 if (request == null && event["type"] == "system" && event["subtype"] == "permission_denied") {
+                    if (restricted) throw Failed("Claude Code requested a tool in a restricted Assignment.")
                     request = permissionRequest(agent, cwd, event, calls[event["tool_use_id"]]) ?: return@forEachLine
                     stdin.interrupt()
                     return@forEachLine
@@ -596,6 +637,10 @@ class AgentLauncher(
                     stdin.close()
                     kill(process)
                     return@forEachLine
+                }
+                if (restricted && event["type"] == "system" && event["subtype"] == "init") {
+                    val id = event["session_id"] as? String
+                    if (id != session) throw Failed("Claude Code returned a different session id.")
                 }
                 usageLimit(event)?.let {
                     limit = it // the session continues after the reset
@@ -619,11 +664,49 @@ class AgentLauncher(
             if (exit != 0) throw Failed("${agent.cli} exited with code $exit", tail)
             return judge.valid ?: throw Failed("${agent.cli} ended without a Result", tail)
         } finally {
+            if (process.isAlive) kill(process)
             stdin.close()
             stdins.remove(key(run, instance), stdin)
             clis -= process
-            protectedCommands.close(token)
+            token?.let(protectedCommands::close)
         }
+    }
+
+    private fun restricted(task: LockedExternalTask) = task.extensionProperties[RESTRICTED_ASSIGNMENT] == "true"
+
+    private data class SavedSession(val id: String, val run: String?, val instance: String?, val cli: String?, val restricted: Boolean?)
+
+    private fun savedSession(file: Path): SavedSession {
+        val value = file.readText().trim()
+        if (!value.startsWith("{")) return SavedSession(value, null, null, null, null)
+        return runCatching {
+            val binding = json.readTree(value)
+            val id = binding.path("id").stringValue("").also { check(it.isNotBlank()) }
+            val restricted = binding.path("restricted").also { check(it.isBoolean) }.asBoolean()
+            SavedSession(id, binding.path("run").stringValue(null), binding.path("instance").stringValue(null),
+                binding.path("cli").stringValue(null), restricted)
+        }.getOrElse { throw Failed("The saved session identity is unreadable. Start fresh to run this Assignment.") }
+    }
+
+    private fun saveSession(file: Path, run: String, instance: String, cli: String, restricted: Boolean, id: String) {
+        file.writeAtomically(json.writeValueAsString(
+            mapOf("id" to id, "run" to run, "instance" to instance, "cli" to cli, "restricted" to restricted),
+        ))
+    }
+
+    private fun requireSession(file: Path, run: String, instance: String, cli: String, restricted: Boolean, id: String) {
+        val saved = file.takeIf { it.exists() }?.let(::savedSession)
+        val compatible = if (saved?.restricted == null && !restricted) {
+            // Legacy Ants wrote a raw id. Its own launch divider is the evidence of which CLI received it.
+            val lastCli = Transcript.read(file.resolveSibling("transcript.jsonl")).first.asReversed()
+                .firstNotNullOfOrNull { line ->
+                    runCatching { json.readValue(line, Map::class.java) }.getOrNull()
+                        ?.takeIf { it["type"] == "ants" && it["subtype"] == "launch" }
+                        ?.let { it["cli"] as? String ?: "" }
+                }
+            saved?.id == id && lastCli == cli
+        } else saved == SavedSession(id, run, instance, cli, restricted)
+        if (!compatible) throw Failed("The saved session belongs to a different Task instance, AI provider or adapter. Start fresh to run this Assignment.")
     }
 
     private fun granted(task: LockedExternalTask): List<String> = PermissionRequest.granted(task.variables[GRANTED])
@@ -852,7 +935,7 @@ class AgentLauncher(
         }
     }
 
-    private fun flags(agent: Agent, agentTools: List<String>, level: Level, cwd: Path, schema: Map<*, *>, skills: List<Skill>, skillsFolder: Path?, session: String, resume: Boolean, mcp: String, antsTools: List<String>, workspace: Path, denied: List<String>): List<String> {
+    private fun flags(agent: Agent, agentTools: List<String>, level: Level, cwd: Path, schema: Map<*, *>, skills: List<Skill>, skillsFolder: Path?, session: String, resume: Boolean, mcp: String, antsTools: List<String>, workspace: Path, denied: List<String>, restricted: Boolean): List<String> {
         val tools = agentTools.filter { it.substringBefore('(') !in OWN_TOOLS }.map { anchored(it, cwd) }
         val skill = listOf("Skill").takeIf { skillsFolder != null } // with no Skills allowed, no Skill tool
         val (subagents, types) = subagents(tools)
@@ -865,7 +948,7 @@ class AgentLauncher(
             "--json-schema", json.writeValueAsString(schema),
             if (resume) "--resume" else "--session-id", session,
             "--permission-mode", "dontAsk",
-            "--setting-sources", "user,project",
+            "--setting-sources", if (restricted) "" else "user,project",
             "--settings", claudeSettings(workspace),
             "--strict-mcp-config",
             "--mcp-config", mcp,
@@ -873,7 +956,7 @@ class AgentLauncher(
             // Skill, for the Skills [skillsFolder] loads: which are loaded is what limits them, not a Skill(x) rule.
             "--tools", (tools.map { it.substringBefore('(') } + skill.orEmpty()).distinct().joinToString(","),
             // claude checks a Write against Edit rules and ignores a Write(path) one, so a Write limit also goes out as Edit
-            "--allowedTools", (tools + tools.filter { it.startsWith("Write(") }.map { "Edit(" + it.removePrefix("Write(") } + skill.orEmpty() + antsTools).distinct().joinToString(","),
+            "--allowedTools", (tools + tools.filter { it.startsWith("Write(") }.map { "Edit(" + it.removePrefix("Write(") } + skill.orEmpty() + antsTools.takeUnless { restricted }.orEmpty()).distinct().joinToString(","),
         ) + subagents + (if (disallowed.isEmpty()) emptyList() else listOf("--disallowedTools", disallowed.joinToString(","))) + (skillsFolder?.let { listOf("--add-dir", "$it") } ?: emptyList()) +
             // A symlinked Skill's files can be read only with its real folder added too.
             skills.flatMap { listOf("--add-dir", it.folder.toString()) } + level.flags +

@@ -15,3 +15,21 @@ requests, 20 App Server processes used about the same memory as 20 Codex exec pr
   a Usage limit. Queued Tasks consume no CLI process.
 - The comparison used Codex CLI 0.180.0 on Linux with a local test endpoint. It measured startup and
   memory at the first request. Long sessions, Subagents, builds and tests add their own resource use.
+
+## First rollout
+
+Ticket [#414](https://github.com/oyvij/ants/issues/414) uses the BPMN property
+`ants.restricted-assignment=true` for an Assignment on an Agent with `tools: []` and zero selected Skills
+and Scripts. Codex also requires `sandbox: read-only`. Both CLIs get the shared Assignment, inputs and
+Run Profile context, including the configured Vault, Source map and Answer History locations. They can
+return a typed Result using the supplied text. Local file access and image inputs are unavailable on this route.
+
+Claude keeps streaming. Codex starts a tool-isolated ephemeral thread over stdio. Ants can request a
+Result correction in the same thread while the process is active. Continuing after that process exits
+requires a durable isolation contract. The current action is Start fresh. Ants reads historical Transcripts
+and keeps the exec route for existing Tasks outside this opt-in until the production cutover.
+
+The owning Tickets cover native Skills [#426](https://github.com/oyvij/ants/issues/426), file and command
+Limits [#444](https://github.com/oyvij/ants/issues/444), Send and Stop [#428](https://github.com/oyvij/ants/issues/428),
+durable recovery [#432](https://github.com/oyvij/ants/issues/432), and production exec removal
+[#469](https://github.com/oyvij/ants/issues/469).

@@ -69,7 +69,10 @@ internal fun AgentLauncher.codex(
                         limit = codexLimit(it, clock)?.also { kill(process) } // the session continues after the reset
                     }
                     when (event["type"]) {
-                        "thread.started" -> event["thread_id"]?.toString()?.takeIf { it != thread }?.let { thread = it; started(it) }
+                        "thread.started" -> event["thread_id"]?.toString()?.let { id ->
+                            if (thread != null && thread != id) throw AgentLauncher.Failed("Codex returned a different session id.")
+                            if (thread == null) { thread = id; started(id) }
+                        }
                         "turn.completed" -> judge.judge(answer?.let { runCatching { ResultContract.withoutNulls(json.readValue(it, Map::class.java)) }.getOrNull() }, listOf(answer), fixes::add)
                     }
                 }
@@ -86,6 +89,7 @@ internal fun AgentLauncher.codex(
                 if (thread == null) throw AgentLauncher.Failed("${agent.cli} started no session to resume", tail)
                 message = (fixes + sent).joinToString("\n\n")
             } finally {
+                if (process.isAlive) kill(process)
                 clis -= process
             }
         }

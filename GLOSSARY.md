@@ -34,6 +34,7 @@ _Avoid_: AI task, service task
 
 **Assignment**:
 What an Agent Task asks its Agent to do: the job, what to read and what to hand back.
+A restricted Assignment uses supplied text and hands back a typed **Result** with no local tools.
 _Avoid_: instruction, prompt, brief, task description
 
 **User Task**:

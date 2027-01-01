@@ -330,6 +330,7 @@ class Proof:
     def prompt(self, phase):
         return {"work": f"Write and verify the marker {self.nonce}.",
                 "resume": "Resume the previous conversation and report its file.",
+                "restricted": "Report the supplied value proof.txt using only these inputs.",
                 "cancel": "Start the long-running tool so it can be cancelled."}[phase]
 
     def cancellation_targets(self, cli):
@@ -448,6 +449,49 @@ enabled = false
         event = cli.until(lambda e: e.get("method") == "turn/completed", "App Server turn completion")
         return event["params"]["turn"]
 
+    def restricted(self):
+        phase = "restricted"
+        self.endpoint.begin(phase)
+        (self.workspace / "proof.txt").unlink()
+        claude = self.provider == "claude"
+        args = (["-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json",
+                 "--model", "claude-haiku-4-5", "--setting-sources", "", "--strict-mcp-config",
+                 "--mcp-config", '{"mcpServers":{}}', "--tools", "", "--permission-mode", "dontAsk",
+                 "--settings", '{"disableAllHooks":true}', "--json-schema", json.dumps(self.schema)]
+                if claude else ["app-server", "--listen", "stdio://"])
+        with Cli(self, [self.binary, *args], phase) as cli:
+            if claude:
+                cli.send({"type": "user", "message": {"role": "user", "content": self.prompt(phase)}})
+                result = cli.until(lambda e: e.get("type") == "result", "restricted Claude Result")["structured_output"]
+            else:
+                init = cli.request("initialize", {"clientInfo": {"name": "ants", "version": "1"},
+                                                   "capabilities": {"experimentalApi": True}})
+                check(init.get("codexHome") == self.env["CODEX_HOME"], "restricted: unexpected Codex home")
+                cli.send({"method": "initialized"})
+                started = cli.request("thread/start", {
+                    "model": "gpt-5.4", "cwd": str(self.workspace), "sandbox": "read-only",
+                    "approvalPolicy": "never", "ephemeral": True, "environments": [], "isolatedDynamicTools": True,
+                    "baseInstructions": "Complete the Assignment from the supplied text. Return the requested Result.",
+                    "developerInstructions": "",
+                })
+                check(started.get("isolatedDynamicTools") is True and started.get("approvalPolicy") == "never",
+                      "restricted: Codex did not confirm tool isolation")
+                thread = started["thread"]["id"]
+                turn = cli.request("turn/start", {"threadId": thread, "outputSchema": self.schema, "effort": "low",
+                                   "input": [{"type": "text", "text": self.prompt(phase)}]})["turn"]["id"]
+                item = cli.until(lambda e: e.get("method") == "item/completed"
+                                 and e["params"]["item"]["type"] == "agentMessage", "restricted Codex Result")["params"]
+                completed = self.completed_turn(cli)
+                check(item["threadId"] == thread and item["turnId"] == turn and completed["id"] == turn
+                      and completed["status"] == "completed", "restricted: wrong completion")
+                result = json.loads(item["item"]["text"])
+            check(result == self.result(phase), "restricted: incorrect structured Result")
+            check(not (self.workspace / "proof.txt").exists(), "restricted: unexpected file effect")
+            cli.proc.stdin.close()
+            cli.wait({0})
+        self.endpoint.verify(phase)
+        record(phase=phase, provider=self.provider, result=result, no_callable_tools=True, no_file_effect=True)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -463,6 +507,7 @@ def main():
             proof.version()
             proof.subscription_status()
             getattr(proof, args.provider)()
+            proof.restricted()
         except RuntimeError as failure:
             record(provider=args.provider, failure=str(failure))
             return 1

@@ -18,3 +18,7 @@ permitted alternative where possible and explain the remaining need before Ants 
   grant access to unrelated files.
 - Both AI providers must enforce the same Limits. If the CLI alone cannot enforce a Limit, Ants must
   enforce it or refuse the affected launch and explain why in Diagnostics.
+
+The restricted Assignment rollout in [#414](https://github.com/oyvij/ants/issues/414) refuses configured
+tools and Limits before inference. Ants treats an unexpected approval request from App Server as a
+Task failure. [#422](https://github.com/oyvij/ants/issues/422) owns permission request routing.
