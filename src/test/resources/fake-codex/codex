@@ -48,13 +48,13 @@ if [ -n "$schema" ] && grep -Eq '"(if|then|else|not)":' "$schema"; then
     exit 1
 fi
 if [ -d "$dir/assignments" ]; then
-    await_assignment_file "$script" "Unexpected Assignment request: $ANTS_RUN/$ANTS_TASK/$ANTS_INSTANCE/$mode.$n"
+    await_assignment_script
 fi
 while IFS= read -r line <&3; do
     line=${line//\$SESSION/$thread}
     case $line in
         "wait "*) if [ -d "$dir/assignments" ]; then
-            await_assignment_file "$dir/${line#wait }" "Assignment fixture timed out: ${line#wait }" 15
+            await_assignment_gate "${line#wait }"
         else
             while [ ! -e "$dir/${line#wait }" ]; do sleep 0.05; done
         fi ;;

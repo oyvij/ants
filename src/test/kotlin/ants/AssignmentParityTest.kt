@@ -36,82 +36,102 @@ class AssignmentParityTest : AntsTest() {
     @Test
     fun `Codex shows malformed Results and unexpected fixture requests as Task failures`() = failures("codex")
 
-    private fun shippedAssignment(provider: String) {
-        val cli = fixture(provider)
+    private fun shippedAssignment(aiProvider: String) {
+        val cli = fixture(aiProvider)
         val shipped = javaClass.getResource("/shipped/processes/set-up-vault.bpmn")!!.readText()
         val key = "set_up_vault"
-        // Use the shipped Assignment, schema and flow with an Agent on the provider being tested.
+        // Use the shipped Process with an Agent on the AI provider being tested.
         deploy(key, shipped.replace("""name="ants.agent" value="a-librarian"""", """name="ants.agent" value="writer""""))
         val run = start(key)
+        val assignment = AssignmentKey(run, "initvault")
         val output = """{"questions":[{"id":"readers","title":"Readers","ask":"Who reads the Vault?","context":"Sets the Note detail.","recommendation":"The user alone.","why":"It is personal."}],"written":false}"""
-        cli.session(run, "initvault", "initvault", lines = cli.result(output))
+        cli.session(assignment, cli.result(output))
+        cli.session(assignment, cli.result("""{"questions":[],"written":true}"""), resume = true)
+        cli.ready()
 
         val round = notification(run)
         val page = browser.get(round).body
         assertContains(page, "Who reads the Vault?")
         assertContains(page, "The user alone.")
-        assertContains(cli.prompt(run, "initvault", "initvault"), "Set up or revise the Vault rules")
-        assertFalse("Follow the Skill in " in cli.prompt(run, "initvault", "initvault"))
+        val handOff = cli.prompt(assignment)
+        assertTrue(handOff.startsWith("The workspace is "), handOff)
+        assertContains(handOff, "Set up or revise the Vault rules")
 
-        cli.session(run, "initvault", "initvault", cli.result("""{"questions":[],"written":true}"""), resume = true)
         browser.post("$round/answers", mapOf("answer.readers" to "Only the project team."))
         completed(run)
-        assertContains(cli.prompt(run, "initvault", "initvault", 2), "Only the project team.")
-        assertEquals(cli.sessionId(run, "initvault", "initvault"), cli.resumedSession(run, "initvault", "initvault"))
+        assertContains(cli.prompt(assignment, 2), "Only the project team.")
+        assertEquals(cli.sessionId(assignment), cli.resumedSession(assignment))
     }
 
-    private fun parallelAssignments(provider: String) {
-        val cli = fixture(provider)
+    private fun parallelAssignments(aiProvider: String) {
+        val cli = fixture(aiProvider)
         deployParity()
         val first = start("assignment-parity", "alpha")
         val second = start("assignment-parity", "beta")
         val runs = listOf(Triple(first, "alpha", listOf(12, 34)), Triple(second, "beta", listOf(56, 78)))
         for ((run, batch, sizes) in runs) {
-            cli.session(run, "plan", "plan", cli.result("""{"items":["$batch-one","$batch-two"]}"""))
+            cli.session(AssignmentKey(run, "plan"), cli.result("""{"items":["$batch-one","$batch-two"]}"""))
             sizes.forEachIndexed { index, size ->
-                cli.session(run, "measure", "measure-${index + 1}", listOf("wait finish-measuring") + cli.result("""{"size":$size}"""))
+                val assignment = AssignmentKey(run, "measure", "measure-${index + 1}")
+                val measured = cli.result("""{"size":$size}""")
+                if (index == 0) {
+                    cli.session(assignment, listOf("wait finish-measuring") + cli.stuck())
+                    cli.session(assignment, measured, resume = true)
+                } else {
+                    cli.session(assignment, listOf("wait finish-measuring") + measured)
+                }
             }
-            cli.session(run, "report", "report", cli.result("{}"))
+            cli.session(AssignmentKey(run, "report"), cli.result("{}"))
         }
+        cli.ready()
 
         val sessions = mutableSetOf<String>()
         for ((run, batch, _) in runs) {
-            eventually { assertContains(cli.prompt(run, "plan", "plan"), """"batch":"$batch"""") }
+            eventually { assertContains(cli.prompt(AssignmentKey(run, "plan")), """"batch":"$batch"""") }
             for ((index, item) in listOf("$batch-one", "$batch-two").withIndex()) {
-                val instance = "measure-${index + 1}"
-                eventually { assertContains(cli.prompt(run, "measure", instance), """"item":"$item"""") }
-                assertTrue(sessions.add(cli.sessionId(run, "measure", instance)), "A measuring session was shared")
+                val assignment = AssignmentKey(run, "measure", "measure-${index + 1}")
+                eventually { assertContains(cli.prompt(assignment), """"item":"$item"""") }
+                assertTrue(sessions.add(cli.sessionId(assignment)), "A measuring session was shared")
             }
         }
         cli.release("finish-measuring")
-        for ((run, _, sizes) in runs) {
+        val pending = runs.map { (run, batch, _) -> Triple(run, batch, notification(run)) }
+        for ((_, batch, entry) in pending) {
+            assertContains(browser.get(entry).body, "Confirm the measurement.")
+            browser.post(entry, mapOf("action" to "continue", "instruction" to "Use the $batch measurement."))
+        }
+        for ((run, batch, sizes) in runs) {
             completed(run)
-            val received = JsonMapper.shared().readValue(cli.prompt(run, "report", "report").substringAfterLast("\n\n"), Map::class.java)
+            val resumed = AssignmentKey(run, "measure", "measure-1")
+            assertEquals(cli.sessionId(resumed), cli.resumedSession(resumed))
+            assertEquals("Use the $batch measurement.", cli.prompt(resumed, 2))
+            val received = JsonMapper.shared().readValue(cli.prompt(AssignmentKey(run, "report")).substringAfterLast("\n\n"), Map::class.java)
             assertEquals(mapOf("first" to sizes[0], "second" to sizes[1]), received)
         }
     }
 
-    private fun failures(provider: String) {
-        val cli = fixture(provider)
+    private fun failures(aiProvider: String) {
+        val cli = fixture(aiProvider)
         deployParity()
         val malformed = start("assignment-parity", "malformed")
         val invalid = cli.result("""{"items":42}""")
-        if (provider == "claude") {
-            cli.session(malformed, "plan", "plan", invalid + "read" + invalid)
+        if (aiProvider == "claude") {
+            cli.session(AssignmentKey(malformed, "plan"), invalid + "read" + invalid)
         } else {
-            cli.session(malformed, "plan", "plan", invalid)
-            cli.session(malformed, "plan", "plan", invalid, resume = true)
+            cli.session(AssignmentKey(malformed, "plan"), invalid)
+            cli.session(AssignmentKey(malformed, "plan"), invalid, resume = true)
         }
+        cli.ready()
         val rejected = browser.get(notification(malformed)).body
         assertContains(rejected, "The Result is invalid")
         assertContains(rejected, "items")
-        assertFalse(cli.launched(malformed, "measure", "measure-1"))
+        assertFalse(cli.launched(AssignmentKey(malformed, "measure", "measure-1")))
 
         val unexpected = start("assignment-parity", "unregistered")
         val failed = browser.get(notification(unexpected)).body
-        assertContains(failed, "$provider exited with code 64")
+        assertContains(failed, "$aiProvider exited with code 64")
         assertContains(failed, "Unexpected Assignment request: $unexpected/plan/plan/start.1")
-        assertFalse(cli.launched(unexpected, "measure", "measure-1"))
+        assertFalse(cli.launched(AssignmentKey(unexpected, "measure", "measure-1")))
     }
 
     private fun deployParity() = deploy("assignment-parity", javaClass.getResource("/assignment-parity.bpmn")!!.readText())
@@ -120,20 +140,20 @@ class AssignmentParityTest : AntsTest() {
         assertContains(browser.get("/runs/$run").body, """id="state">Completed<""")
     }
 
-    private fun fixture(provider: String): Fixture {
-        val claude = if (provider == "claude") FakeClaude() else null
-        val codex = if (provider == "codex") FakeCodex() else null
+    private fun fixture(aiProvider: String): Fixture {
+        val claude = if (aiProvider == "claude") FakeClaude() else null
+        val codex = if (aiProvider == "codex") FakeCodex() else null
         agentTask(
-            claude, mapOf("draft" to null, "notes" to null), agent = "cli: $provider\n",
+            claude, mapOf("draft" to null, "notes" to null), agent = "cli: $aiProvider\n",
             extra = "agent-tasks: 4\n" + (codex?.let { "codex:\n  command: [${it.command}]\n" } ?: ""),
         )
         home.resolve("agents/writer.md").writeText(
-            "---\ncli: $provider\nskills: draft, notes, init-vault, search-knowledge\n---\nWrite plainly.\n",
+            "---\ncli: $aiProvider\nskills: draft, notes, init-vault, search-knowledge\n---\nWrite plainly.\n",
         )
         val dir = claude?.dir ?: checkNotNull(codex).dir
         javaClass.getResourceAsStream("/fake-assignment.sh")!!.use { Files.copy(it, dir.resolve("fake-assignment.sh")) }
         dir.resolve("assignments").createDirectories()
-        return Fixture(provider, dir)
+        return Fixture(aiProvider, dir)
     }
 
     private fun deploy(key: String, xml: String) {
@@ -159,22 +179,36 @@ class AssignmentParityTest : AntsTest() {
         return path
     }
 
-    private class Fixture(private val provider: String, private val dir: Path) {
-        fun session(run: String, task: String, instance: String, lines: List<String>, resume: Boolean = false) {
-            val folder = dir.resolve("assignments/$run/$task/$instance").createDirectories()
+    private data class AssignmentKey(val run: String, val task: String, val instance: String = task) {
+        val path get() = "$run/$task/$instance"
+    }
+
+    private class Fixture(private val aiProvider: String, private val dir: Path) {
+        fun session(key: AssignmentKey, lines: List<String>, resume: Boolean = false) {
+            val folder = dir.resolve("assignments/${key.path}").createDirectories()
             val turn = if (resume) "resume.2" else "start.1"
             folder.resolve("$turn.tmp").writeText(lines.joinToString("\n", postfix = "\n"))
             Files.move(folder.resolve("$turn.tmp"), folder.resolve("$turn.jsonl"))
         }
 
+        fun ready() = dir.resolve("assignments/ready").createFile()
+
         fun release(file: String) = dir.resolve(file).createFile()
 
-        fun result(output: String): List<String> {
-            val result = """{"outcome":"done","summary":"Assignment complete.","output":$output}"""
-            return if (provider == "claude") {
-                listOf("""{"type":"result","subtype":"success","is_error":false,"session_id":"${'$'}SESSION","structured_output":$result}""")
+        fun result(output: String) = events(
+            """{"outcome":"done","summary":"Assignment complete.","output":$output,"needs":null}""",
+        )
+
+        fun stuck() = events(
+            """{"outcome":"stuck","summary":"Measurement needs confirmation.","output":null,"needs":"Confirm the measurement."}""",
+        )
+
+        private fun events(result: String): List<String> {
+            return if (aiProvider == "claude") {
+                val structured = result.replace(""","needs":null""", "").replace(""","output":null""", "")
+                listOf("""{"type":"result","subtype":"success","is_error":false,"session_id":"${'$'}SESSION","structured_output":$structured}""")
             } else {
-                val answer = JsonMapper.shared().writeValueAsString(result.dropLast(1) + ""","needs":null}""")
+                val answer = JsonMapper.shared().writeValueAsString(result)
                 listOf(
                     """{"type":"thread.started","thread_id":"${'$'}SESSION"}""",
                     """{"type":"turn.started"}""",
@@ -184,23 +218,23 @@ class AssignmentParityTest : AntsTest() {
             }
         }
 
-        private fun launch(run: String, task: String, instance: String, turn: Int) =
-            dir.resolve("assignment-launches/$run/$task/$instance/$turn")
+        private fun launch(key: AssignmentKey, turn: Int) =
+            dir.resolve("assignment-launches/${key.path}/$turn")
 
-        fun launched(run: String, task: String, instance: String) = Files.exists(launch(run, task, instance, 1))
+        fun launched(key: AssignmentKey) = Files.exists(launch(key, 1))
 
-        fun prompt(run: String, task: String, instance: String, turn: Int = 1): String {
-            val stdin = launch(run, task, instance, turn).resolve("stdin").readText().trimEnd()
-            return if (provider == "codex") stdin else JsonMapper.shared().readTree(stdin.lineSequence().first()).path("message").path("content").asString()
+        fun prompt(key: AssignmentKey, turn: Int = 1): String {
+            val stdin = launch(key, turn).resolve("stdin").readText().trimEnd()
+            return if (aiProvider == "codex") stdin else JsonMapper.shared().readTree(stdin.lineSequence().first()).path("message").path("content").asString()
         }
 
-        fun sessionId(run: String, task: String, instance: String): String {
-            val first = launch(run, task, instance, 1)
-            return if (provider == "codex") first.resolve("thread").readText() else flag(first, "--session-id")
+        fun sessionId(key: AssignmentKey): String {
+            val first = launch(key, 1)
+            return if (aiProvider == "codex") first.resolve("thread").readText() else flag(first, "--session-id")
         }
 
-        fun resumedSession(run: String, task: String, instance: String) =
-            flag(launch(run, task, instance, 2), if (provider == "codex") "resume" else "--resume")
+        fun resumedSession(key: AssignmentKey) =
+            flag(launch(key, 2), if (aiProvider == "codex") "resume" else "--resume")
 
         private fun flag(launch: Path, flag: String) =
             launch.resolve("argv").readLines().zipWithNext().single { it.first == flag }.second
