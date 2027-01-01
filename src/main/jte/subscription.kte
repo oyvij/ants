@@ -2,7 +2,7 @@
 @param repair: String
 @param checked: Boolean = false
 <div class="card" id="subscription-${subscription.cli}">
-    <h3>${subscription.name} subscription</h3>
+    <h3>${ants.Transcript.plain(subscription.name)} subscription</h3>
     <div class="kv">
         <span class="k">Installation</span><span>${subscription.installation}
 @if(subscription.version != null)
@@ -11,14 +11,14 @@
             <a href="${if (subscription.cli == "claude") "https://code.claude.com/docs/en/setup" else "https://learn.chatgpt.com/docs/cli"}">Install or upgrade</a></span>
         <span class="k">Executable</span><span><code>${subscription.executable}</code></span>
         <span class="k">Features</span><span>${subscription.features}</span>
-        <span class="k">Authentication</span><span><span class="pill ${if (subscription.startProblem == null) "p-ready" else "p-failed"}">${subscription.auth.label}</span> ${subscription.plan}</span>
+        <span class="k">Authentication</span><span><span class="pill ${if (subscription.startProblem == null) "p-ready" else "p-failed"}">${ants.Transcript.plain(subscription.auth.label)}</span> ${subscription.plan}</span>
         <span class="k">Config folder</span><span><code>${subscription.folder.toString()}</code></span>
         <span class="k">Usage</span><span>
 @if(subscription.pausedUntil != null)
             <div>Paused until ${subscription.pausedUntil.toString()} (UTC)</div>
 @endif
 @if(subscription.usage.isEmpty())
-            <span class="muted small">${if (subscription.cli == "codex") "Usage windows are unavailable." else "No usage reported by an Agent Task."}</span>
+            <span class="muted small">@if(subscription.cli == "codex")Usage windows are unavailable.@else No usage reported by an Agent Task.@endif</span>
 @endif
 @for(usage in subscription.usage)
             <div class="meter"><span>${usage.window}</span><div class="track"><div class="fill${if (usage.percent > 75) " hot" else ""}" style="width:${usage.percent}%"></div></div><b>${usage.percent}%</b></div>
