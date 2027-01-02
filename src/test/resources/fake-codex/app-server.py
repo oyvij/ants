@@ -11,6 +11,7 @@ identity = "/".join(os.environ[name] for name in ("ANTS_RUN", "ANTS_TASK", "ANTS
 home = Path(os.environ["CODEX_HOME"])
 thread = str(uuid.uuid4())
 number = 0
+tools = []
 isolated = False
 
 
@@ -49,7 +50,10 @@ for line in sys.stdin:
     elif method == "thread/start":
         isolated = (params.get("isolatedDynamicTools") is True and params.get("ephemeral") is True
                     and params.get("sandbox") == "read-only" and params.get("approvalPolicy") == "never"
-                    and params.get("environments") == [] and not params.get("dynamicTools"))
+                    and params.get("environments") == [])
+        tools = params.get("dynamicTools", [])
+        if any(tool["type"] != "function" or tool["name"] not in {"read_file", "find_files", "search_files"} for tool in tools):
+            fail("Unexpected restricted tool")
         model = params["model"]
         notify("thread/started", thread={"id": thread})
         send(id=req_id, result={"thread": {"id": thread}, "approvalPolicy": "never", "isolatedDynamicTools": isolated,
@@ -65,6 +69,7 @@ for line in sys.stdin:
             "model": model,
             "pid": str(os.getpid()),
             "request.json": line,
+            "tools.json": json.dumps(tools),
             "stdin": params["input"][0]["text"],
         }.items():
             (launch / file).write_text(value)
@@ -85,6 +90,14 @@ for line in sys.stdin:
                 print(event.removeprefix("stderr "), file=sys.stderr)
             elif event == "request tool":
                 send(id="approval", method="item/commandExecution/requestApproval", params={"threadId": thread, "turnId": turn})
+            elif event.startswith("call "):
+                label, tool, arguments = event.removeprefix("call ").split(" ", 2)
+                send(id=label, method="item/tool/call", params={"threadId": thread, "turnId": turn,
+                     "callId": label, "tool": tool, "arguments": json.loads(arguments)})
+                reply = json.loads(sys.stdin.readline())
+                if reply["id"] != label:
+                    fail("Tool reply has the wrong request id")
+                (launch / f"{label}.json").write_text(json.dumps(reply["result"]))
             elif event == "foreign completion":
                 wrong = "foreign"
                 notify("item/completed", threadId=wrong, turnId=turn,

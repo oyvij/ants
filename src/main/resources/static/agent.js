@@ -1,6 +1,4 @@
-// The Agent page: the CLI picks which fieldsets the form posts (Claude's model, tools and Subagent tick, or codex's
-// model and sandbox); a Skill chip's × and "Add a Skill…"; each tool's Limit… with a field per rule, ＋ Add and ×; and
-// ＋ Add tool; and the chips of Your Skills on a shipped Agent. The fields carry what is posted; the words the page shows come from the server.
+// Switch provider-specific model fields and edit Skills and tool Limits.
 const form = document.getElementById("agent")
 const cli = form.elements.cli
 cli.addEventListener("change", () => form.querySelectorAll("fieldset[data-cli]").forEach(set => set.disabled = set.dataset.cli !== cli.value))
@@ -27,34 +25,7 @@ function addRule(limits) {
     rule.focus()
 }
 
-function addTool(tools) {
-    const adder = tools.querySelector(".add-tool"), input = adder.querySelector("input"), name = input.value.trim()
-    input.value = ""
-    if (!name) return
-    const listed = tools.elements[`tool.${name}`]
-    if (listed) {
-        listed.checked = true
-        listed.closest("details")?.setAttribute("open", "")
-        return
-    }
-    const added = tools.querySelector(".added")
-    if ([...added.querySelectorAll("input")].some(box => box.value === name)) return
-    const row = Object.assign(document.createElement("div"), {className: "trow"})
-    row.innerHTML = '<label><input type="checkbox" name="other-tools" checked> <b class="mono"></b></label><span class="tdesc"><span class="twarn"></span></span><span></span>'
-    row.querySelector("input").value = name
-    row.querySelector("b").textContent = name
-    row.querySelector(".twarn").textContent = `⚠ ${name.startsWith("mcp__") ? adder.dataset.mcp : adder.dataset.unknown}`
-    added.append(row)
-    added.hidden = false
-}
-
 for (const tools of [form, document.getElementById("your-skills")].filter(Boolean)) {
-    tools.querySelector(".add-tool input")?.addEventListener("keydown", event => {
-        if (event.key !== "Enter") return
-        event.preventDefault()
-        addTool(tools)
-    })
-
     tools.addEventListener("click", event => {
         const button = event.target.closest("button[type=button]")
         if (!button) return
@@ -65,6 +36,5 @@ for (const tools of [form, document.getElementById("your-skills")].filter(Boolea
             button.replaceWith(document.createElement("span"))
             addRule(limits)
         } else if (button.hasAttribute("data-add")) addRule(button.parentElement)
-        else if (button.parentElement.classList.contains("add-tool")) addTool(tools)
     })
 }

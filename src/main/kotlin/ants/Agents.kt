@@ -71,7 +71,7 @@ class Agents(
      */
     @PostMapping("/agents/new/draft")
     fun newDraft(@RequestParam use: String?, @RequestParam skills: String?) =
-        draftOnly(AgentForm.of(Agent(folder.resolve("new.md"), ""), name = freeName("new-agent") { taken(it, null) }).copy(skills = skills.orEmpty()), use)
+        draftOnly(AgentForm.of(Agent(folder.resolve("new.md"), ""), name = freeName("new-agent") { taken(it, null) }).copy(skills = skills.orEmpty(), inactiveTools = emptyList()), use)
 
     private fun draftOnly(form: AgentForm, use: String? = null): String {
         val id = catalogue.unusedId(AGENT_ID)
@@ -111,7 +111,7 @@ class Agents(
         if (agent.cli !in AgentForm.CLIS) return list(model, "$filename runs cli ${agent.cli}, and Ants runs only ${AgentForm.CLIS.joinToString(" or ")}.")
         Agent.sandboxError(agent.cli, agent.sandbox)?.let { return list(model, "$filename: $it") }
         val form = AgentForm.of(agent)
-        val recognized = form.kept.filterKeys { it == MODEL_PAIRS || it == LEVEL_LADDER || it == form.inactiveAccessKey }
+        val recognized = form.kept.filterKeys { it in setOf(MODEL_PAIRS, LEVEL_LADDER, LEGACY_TOOL_ACCESS) }
         val published = save(model, form.copy(kept = recognized, id = null), null)
         if (published !is PublishOutcome.Published) return list(model, "$filename: ${model.getAttribute("error")}")
         (form.kept.keys - recognized.keys).takeIf { it.isNotEmpty() }?.let { Shell.toast(request, Toast("Imported ${form.name}", "Dropped the keys Ants doesn't use: ${it.joinToString(", ")}.", Toast.Kind.INFO)) }
@@ -179,8 +179,9 @@ class Agents(
         val item = editable(item(name))
         val fields = joined(params)
         val form = pageForm(item, fields)
+        val chosen = if ("review-access" in fields) form.confirmAccess() else form
         val id = idOf(item)
-        return items.publish(item, id, form.name, published(form, id).text()) { save(model.addAttribute("use", "use" in fields), form, item(name), id) }.view
+        return items.publish(item, id, form.name, published(form, id).text()) { save(model.addAttribute("use", "use" in fields), chosen, item(name), id) }.view
     }
 
     /** The page's fields as the agent file's form, keeping the frontmatter keys the form doesn't own from what the page showed. */
@@ -190,7 +191,12 @@ class Agents(
         if (providerLocked(item) && posted.cli != current.cli) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Changing an existing Agent's AI provider is unavailable.")
         }
-        return posted.copy(kept = current.kept).withCurrentPairs(current)
+        return posted.copy(kept = current.kept, inactiveTools = current.inactiveTools).withCurrentPairs(current)
+    }
+
+    private fun AgentForm.confirmAccess(): AgentForm {
+        val history = kept[LEGACY_TOOL_ACCESS] as? Map<*, *> ?: return this
+        return copy(kept = kept + (LEGACY_TOOL_ACCESS to (history - "review-required")))
     }
 
     private fun AgentForm.withCurrentPairs(current: AgentForm): AgentForm {
@@ -226,12 +232,12 @@ class Agents(
         val draft = yours.draft(agent)
         val head = DraftHead(DraftState.of(true, draft != null), draft?.version ?: 0, draft?.savedLine, "/agents/${agent.name}/your-skills/draft")
         val shown = yours.shown(agent)
-        return YoursField(catalogue.skillNames(shown.skills), AgentForm.ofTools(shown.tools), head, agent.cli == "claude")
+        return YoursField(catalogue.skillNames(shown.skills), AgentForm.ofTools(shown.tools), head)
     }
 
     private fun postedYours(agent: Agent, params: MultiValueMap<String, String>): Yours.Lists {
         val fields = joined(params)
-        val tools = if (agent.cli == "claude") AgentForm.of(fields).toolRules else emptyList()
+        val tools = (AgentForm.of(fields).toolRules + yours.shown(agent).tools.filterNot(AgentAccess::supported)).distinct()
         return Yours.Lists(catalogue.skillIds(words(fields["skills"])), tools)
     }
 
@@ -280,8 +286,9 @@ class Agents(
         val agent = find(name)
         if (yours.has(agent)) yours.publishTools(agent, (yours.tools(agent) + rule).distinct())
         else {
-            val tools = AgentForm.ofTools(((agent.tools ?: AgentLauncher.DEFAULT_TOOLS) + rule).distinct())
-            agent.file.writeAtomically(AgentForm.of(agent).copy(tools = tools.tools, otherTools = tools.otherTools).text())
+            val form = AgentForm.of(agent)
+            val tools = AgentForm.ofTools((form.toolRules + rule).distinct())
+            agent.file.writeAtomically(form.copy(tools = tools.tools, inactiveTools = (form.inactiveTools + tools.inactiveTools).distinct()).text())
         }
         return null
     }
@@ -344,8 +351,9 @@ class Agents(
      */
     private fun copied(agent: Agent, name: String): AgentForm {
         val shown = agent.takeIf(yours::has)?.let(yours::shown)
-        val tools = AgentForm.ofTools(((agent.tools ?: AgentLauncher.DEFAULT_TOOLS) + shown?.tools.orEmpty()).distinct())
-        return AgentForm.of(agent, name).copy(tools = tools.tools, otherTools = tools.otherTools, skills = catalogue.skillIds(agent.skills + shown?.skills.orEmpty()).joinToString(", "), scripts = scripts.ids(agent.scripts).joinToString(", "))
+        val form = AgentForm.of(agent, name)
+        val tools = AgentForm.ofTools((form.toolRules + shown?.tools.orEmpty()).distinct())
+        return form.copy(tools = tools.tools, inactiveTools = (form.inactiveTools + tools.inactiveTools).distinct(), skills = catalogue.skillIds(agent.skills + shown?.skills.orEmpty()).joinToString(", "), scripts = scripts.ids(agent.scripts).joinToString(", "))
     }
 
     /** The Process Builder's copy (ADR 0019): an editable copy of a read-only Agent, published at once into Ants' own folder, under the first free `<name>-copy`. */
@@ -367,12 +375,13 @@ class Agents(
         } catch (e: YAMLException) {
             throw Refused("The agent file has broken YAML: ${e.message}")
         }
+        Agent.sandboxError(parsed.cli, parsed.sandbox)?.let { throw Refused(it) }
         if (agent != null && parsed.cli != agent.cli) throw Refused("Changing an existing Agent's AI provider is unavailable.")
         val written = AgentForm.of(parsed, name = parsed.meta["name"]?.toString().orEmpty())
         val current = agent?.let { AgentForm.of(it) }
         val form = if (current == null) written else {
-            val inactive = current.kept.filterKeys { it == current.inactiveAccessKey }
-            val withAccess = written.copy(kept = inactive + written.kept)
+            val history = current.kept.filterKeys { it == LEGACY_TOOL_ACCESS }
+            val withAccess = written.copy(kept = written.kept + history, inactiveTools = (current.inactiveTools + written.inactiveTools).distinct())
             if (MODEL_PAIRS in written.kept) withAccess else withAccess.withCurrentPairs(current)
         }
         return redirected("error") { save(it, form, agent?.let(items::publishedOnly)) }
@@ -431,7 +440,7 @@ class Agents(
     private fun editable(item: AgentItem) = item.takeIf { it.own } ?: throw ResponseStatusException(HttpStatus.FORBIDDEN, "${item.name} is read-only. Copy it to make one you can edit.")
 }
 
-class YoursField(val skills: List<String>, val tools: AgentForm, val head: DraftHead, val claude: Boolean)
+class YoursField(val skills: List<String>, val tools: AgentForm, val head: DraftHead)
 
 /** An Agent on the list, the folder it comes from, the [page] it is at and its [state]. */
 class AgentRow(val agent: Agent, val where: String, val skills: List<String>, val page: String = agent.name, val state: DraftState = DraftState.PUBLISHED, val description: String = agent.description)
@@ -453,8 +462,7 @@ data class AgentForm(
     val cli: String,
     val skills: String,
     val tools: Map<String, String>,
-    val otherTools: String,
-    val sandbox: String,
+    val inactiveTools: List<String>,
     val model: String,
     val subagent: Boolean,
     val instructions: String,
@@ -468,20 +476,20 @@ data class AgentForm(
     /** Each rule of [tool]'s **Limit…**, as the page lists them. */
     fun limits(tool: String) = rules(tools[tool].orEmpty())
 
-    /** The tools Ants doesn't list, such as an MCP tool, each ticked on the page under "Added by you". */
-    val custom get() = rules(otherTools)
+    private val legacyAccess get() = kept[LEGACY_TOOL_ACCESS] as? Map<*, *>
+    val accessReview get() = legacyAccess?.get("review-required") == true
+    val legacySandbox get() = legacyAccess?.get("sandbox") as? String
+    val legacyRules get() = AgentAccess.rulesFrom(legacyAccess?.get("tools"))
 
-    val toolRules get() = TOOLS.filter { it in tools }.flatMap { tool -> rules(tools.getValue(tool)).map { "$tool($it)" }.ifEmpty { listOf(tool) } } + rules(otherTools)
+    val toolRules get() = TOOLS.filter { it in tools }.flatMap { tool -> rules(tools.getValue(tool)).map { "$tool($it)" }.ifEmpty { listOf(tool) } }
 
     fun error() = nameError("An Agent", name) ?: when {
         cli !in CLIS -> "Ants runs only ${CLIS.joinToString(" or ")}, not $cli."
         subagent && cli != "claude" -> "Only a claude Agent can be offered as a Subagent."
         level.isNotEmpty() && level.toIntOrNull() !in Level.ladder(cli).range -> "A $cli level is 1 to ${Level.ladder(cli).top}, not $level."
-        else -> Agent.sandboxError(cli, sandbox)
+        else -> null
     }
 
-
-    internal val inactiveAccessKey get() = inactiveAccessKey(cli)
 
     /** The agent file: Claude Code's format, with `cli`, `skills` and `ants-subagent` for Ants. */
     fun text(): String {
@@ -492,10 +500,9 @@ data class AgentForm(
         meta["cli"] = cli
         if (skills.isNotBlank()) meta["skills"] = words(skills).joinToString(", ")
         if (scriptList.isNotEmpty()) meta["scripts"] = scriptList.joinToString(", ")
-        if (cli == "codex") meta["sandbox"] = sandbox
-        else {
-            meta["tools"] = toolRules.joinToString(", ")
-        }
+        meta["tools"] = toolRules.joinToString(", ")
+        if (cli == "codex" || LEGACY_TOOL_ACCESS in kept) meta[SHARED_TOOL_POLICY] = "shared"
+        if (inactiveTools.isNotEmpty()) meta[INACTIVE_TOOLS] = inactiveTools
         if (model.isNotEmpty()) meta["model"] = model
         level.toIntOrNull()?.let { meta["level"] = it }
         if (subagent) meta["ants-subagent"] = true
@@ -513,16 +520,14 @@ data class AgentForm(
          */
         val GROUPS = linkedMapOf(
             "Read the code" to listOf(
-                Tool("Read", "Open a file.", "paths", "src/**", "Also limits Glob, Grep and LSP."),
+                Tool("Read", "Open a file.", "paths", "src/**", "Also limits Glob and Grep on the legacy Claude route."),
                 Tool("Glob", "Find files by name."),
                 Tool("Grep", "Search inside files."),
-                Tool("LSP", "Jump to definitions and find references."),
             ),
             "Change files" to listOf(
                 // Probed on claude 2.1.303: `Write` ticked without a limit writes anywhere, whatever Edit's limit.
                 Tool("Edit", "Change part of a file.", "paths", "src/**", "A ticked Write needs a Limit of its own."),
                 Tool("Write", "Create or overwrite a file.", "paths", "src/**"),
-                Tool("NotebookEdit", "Edit Jupyter notebooks (.ipynb). Only matters if your repos have them."),
             ),
             "Run commands" to listOf(
                 Tool("Bash", "Shell commands: builds, tests, git.", "commands", "pnpm test", "* matches the rest, as in git *."),
@@ -542,49 +547,10 @@ data class AgentForm(
             ),
         )
 
-        /** Claude Code's other tools (2.1.295), each with why it is usually off for an Agent running unattended in a Run. */
-        val OTHER_TOOLS = linkedMapOf(
-            "Artifact" to "Publishes to claude.ai.",
-            "AskUserQuestion" to "Nobody is at a terminal, so the question goes unanswered. A Round is how an Agent asks.",
-            "CronCreate" to "Its schedule dies with the session. Schedule the Process instead.",
-            "CronDelete" to "Its schedule dies with the session.",
-            "CronList" to "Its schedule dies with the session.",
-            "EndConversation" to "Ends the session without a Result.",
-            "EnterPlanMode" to "Plan mode waits for an approval nobody gives.",
-            "EnterWorktree" to "Moves the Agent out of the Run workspace.",
-            "ExitPlanMode" to "Plan mode waits for an approval nobody gives.",
-            "ExitWorktree" to "Moves the Agent out of the Run workspace.",
-            "ListAgents" to "Reaches your other Claude sessions on this machine.",
-            "ListMcpResourcesTool" to "Only useful with MCP, which Ants turns off.",
-            "Monitor" to "Background work is off for Agents.",
-            "PowerShell" to "Windows only.",
-            "PushNotification" to "Notifies outside Ants; the Notification list is the place.",
-            "ReadMcpResourceTool" to "Only useful with MCP, which Ants turns off.",
-            "RemoteTrigger" to "Creates Routines on claude.ai, outside Ants.",
-            "ReportFindings" to "Draws review findings in Claude Code's own screen, which nobody sees.",
-            "ScheduleWakeup" to "Its schedule dies with the session.",
-            "SendFeedback" to "Queues feedback nobody reviews.",
-            "SendMessage" to "Reaches your other Claude sessions on this machine.",
-            "SendUserFile" to "Sends files outside the Run.",
-            "ShareOnboardingGuide" to "Uploads to claude.ai.",
-            "TaskOutput" to "Background work is off for Agents.",
-            "TaskStop" to "Background work is off for Agents.",
-            "ToolSearch" to "Only useful with MCP, which Ants turns off.",
-            "WaitForMcpServers" to "Only useful with MCP, which Ants turns off.",
-            "Workflow" to "Starts many background agents outside the slot cap.",
-        )
+        val TOOLS = GROUPS.values.flatten().map { it.name }.sorted()
 
-        /** The tools offered as tick boxes; any other tool is one the user added by name. */
-        val TOOLS = (GROUPS.values.flatten().map { it.name } + OTHER_TOOLS.keys).sorted()
-
-        /** What the page says of a tool Ants doesn't list. */
-        fun note(tool: String) = if (tool.startsWith("mcp__")) MCP_NOTE else UNKNOWN_NOTE
-        const val MCP_NOTE = "An MCP tool. Ants starts Agents with MCP off, so it needs an MCP server Ants doesn't configure yet."
-        const val UNKNOWN_NOTE = "Not a tool Ants knows. Passed to Claude Code as written."
-
-        private fun inactiveAccessKey(cli: String) = if (cli == "codex") "tools" else "sandbox"
-
-        private val KEYS = setOf("id", "name", "description", "cli", "skills", "scripts", "tools", "sandbox", "model", "level", "ants-subagent")
+        private val KEYS = setOf("id", "name", "description", "cli", "skills", "scripts", "tools", "sandbox", "model", "level",
+            "ants-subagent", SHARED_TOOL_POLICY, LEGACY_TOOL_ACCESS, INACTIVE_TOOLS)
 
         fun ofTools(rules: List<String>): AgentForm {
             fun tool(rule: String) = rule.substringBefore('(').trim()
@@ -592,22 +558,23 @@ data class AgentForm(
                 name = "", description = "", cli = "claude", skills = "",
                 tools = rules.filter { tool(it) in TOOLS }.groupBy(::tool) { it.substringAfter('(', "").removeSuffix(")") }
                     .mapValues { (_, limits) -> limits.filter(String::isNotEmpty).joinToString(", ") },
-                otherTools = rules.filter { tool(it) !in TOOLS }.joinToString(", "),
-                sandbox = "", model = "", subagent = false, instructions = "",
+                inactiveTools = rules.filterNot(AgentAccess::supported),
+                model = "", subagent = false, instructions = "",
             )
         }
 
         fun of(agent: Agent, name: String = agent.name): AgentForm {
-            return ofTools(agent.tools ?: AgentLauncher.DEFAULT_TOOLS).copy(
+            val access = AgentAccess(agent)
+            return ofTools(access.selected).copy(
                 name = name,
                 description = agent.description,
                 cli = agent.cli,
                 skills = agent.skills.joinToString(", "),
-                sandbox = agent.sandbox,
+                inactiveTools = access.inactive,
                 model = agent.model.orEmpty(),
                 subagent = agent.subagent,
                 instructions = agent.instructions,
-                kept = agent.meta.filterKeys { it !in KEYS || it == inactiveAccessKey(agent.cli) },
+                kept = agent.meta.filterKeys { it !in KEYS } + access.history?.let { mapOf(LEGACY_TOOL_ACCESS to it) }.orEmpty(),
                 id = agent.id,
                 scripts = agent.scripts.joinToString(", "),
                 level = if (MODEL_PAIRS in agent.meta) agent.level?.let(agent.ladder::clamp)?.toString().orEmpty()
@@ -623,8 +590,7 @@ data class AgentForm(
                 cli = param("cli").ifEmpty { "claude" },
                 skills = param("skills"),
                 tools = TOOLS.filter { "tool.$it" in params }.associateWith { param("limit.$it") },
-                otherTools = param("other-tools"),
-                sandbox = param("sandbox").ifEmpty { "workspace-write" },
+                inactiveTools = emptyList(),
                 model = param("model").let { if (it == "other") param("model-other") else it },
                 subagent = "subagent" in params,
                 instructions = params["instructions"].orEmpty(),

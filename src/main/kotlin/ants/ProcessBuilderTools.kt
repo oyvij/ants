@@ -501,7 +501,7 @@ class ProcessBuilderTools(
                 mapOf("element" to "The element's id.")),
             Mcp.tool("checks", "The Checks on the open diagram, as Publish runs them: each problem's message, the element it is on, and whether it is only a warning."),
             Mcp.tool("create_agent", "Creates one of the user's own Agents from its agent file, Claude Code's format: frontmatter (name, description, " +
-                "cli claude or codex, skills, tools as permission rules such as `Read, Bash(git log *)`, model; a codex Agent has a sandbox instead of tools) " +
+                "cli claude or codex, skills, tools as permission rules such as `Read, Bash(git log *)`, model; both AI providers use the same tools) " +
                 "and its standing instructions below. Saved at once, so a Task can pick it; answers its name and page, or what is wrong with it.",
                 mapOf("file" to "The agent file.")),
             Mcp.tool("create_skill", "Creates one of the user's own Skills from its SKILL.md, as Claude Code knows one: frontmatter name and description " +

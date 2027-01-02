@@ -3,6 +3,10 @@ package ants
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import tools.jackson.databind.json.JsonMapper
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
@@ -85,6 +89,82 @@ class AssignmentParityTest : AntsTest() {
 
     @Test
     fun `a restricted Claude Assignment sends its typed Result to the next Task`() = restrictedAssignment("claude")
+
+    @Test
+    fun `a migrated Claude read-only Assignment reads and searches through its scoped tools`() = readOnlyAssignment("claude")
+
+    @Test
+    fun `a migrated Codex read-only Assignment reads and searches through its scoped tools`() = readOnlyAssignment("codex")
+
+    private fun readOnlyAssignment(provider: String) {
+        val cli = restrictedFixture(provider)
+        val agent = home.resolve("agents/writer.md")
+        agent.writeText("---\ncli: $provider\nsandbox: read-only\n---\nInspect the files.\n")
+        migration.migrate()
+        val run = start("assignment-parity", "read-only")
+        val workspace = workspace(run)
+        val file = workspace.resolve("proof.txt").also { it.writeText("The visible answer is seven.") }
+        workspace.resolve("settings.yaml").writeText("hidden content")
+        val other = home.resolve("outside.txt").also { it.writeText("outside content") }
+        Files.createSymbolicLink(workspace.resolve("external.txt"), other)
+        val plan = AssignmentKey(run, "plan")
+        val cases = listOf(
+            Triple("read_file", mapOf("path" to "proof.txt"), "The visible answer is seven."),
+            Triple("find_files", mapOf("pattern" to "*.txt"), "proof.txt"),
+            Triple("search_files", mapOf("text" to "answer"), "proof.txt"),
+            Triple("read_file", mapOf("path" to "settings.yaml"), null),
+            Triple("read_file", mapOf("path" to "external.txt"), null),
+            Triple("read_file", mapOf("path" to "../outside.txt"), null),
+            Triple("Write", mapOf("path" to "changed.txt", "content" to "forbidden"), null),
+        )
+        val json = JsonMapper.shared()
+        val toolCalls = if (provider == "codex") cases.mapIndexed { i, (name, args, _) ->
+            "call check$i $name ${json.writeValueAsString(args)}"
+        } else emptyList()
+        cli.session(plan, toolCalls + "wait answered-tools" + cli.result("""{"items":["a","b"]}"""))
+        cli.session(AssignmentKey(run, "measure", "measure-1"), cli.result("""{"size":7}"""))
+        cli.session(AssignmentKey(run, "measure", "measure-2"), cli.result("""{"size":7}"""))
+        cli.session(AssignmentKey(run, "report"), cli.result("{}"))
+        cli.ready()
+        eventually { assertContains(cli.prompt(plan), "read or search files") }
+
+        if (provider == "claude") {
+            val flags = cli.argv(plan)
+            val allowed = flags[flags.indexOf("--allowedTools") + 1].split(",")
+            assertEquals(setOf("mcp__ants__read_file", "mcp__ants__find_files", "mcp__ants__search_files"), allowed.toSet())
+            fun request(method: String, params: Map<String, Any> = emptyMap()): tools.jackson.databind.JsonNode {
+                val server = json.readTree(flags[flags.indexOf("--mcp-config") + 1]).path("mcpServers").path("ants")
+                val body = json.writeValueAsString(mapOf("jsonrpc" to "2.0", "id" to 1, "method" to method, "params" to params))
+                val call = HttpRequest.newBuilder(URI(server.path("url").stringValue()))
+                    .header("Authorization", server.path("headers").path("Authorization").stringValue())
+                    .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)).build()
+                val reply = HttpClient.newHttpClient().send(call, HttpResponse.BodyHandlers.ofString())
+                return json.readTree(reply.body())
+            }
+            for ((name, args, expected) in cases) {
+                val reply = request("tools/call", mapOf("name" to name, "arguments" to args)).path("result")
+                assertEquals(expected == null, reply.path("isError").asBoolean(), name)
+                if (expected != null) assertEquals(expected, reply.path("content").path(0).path("text").stringValue())
+            }
+            assertEquals("The visible answer is seven.", file.readText())
+            assertFalse(Files.exists(workspace.resolve("changed.txt")))
+            cli.release("answered-tools")
+            completed(run)
+            assertContains(request("tools/call", mapOf("name" to "read_file")).path("error").path("message").stringValue(), "No live Agent Task")
+        } else {
+            cases.forEachIndexed { i, (name, _, expected) ->
+                var reply = json.createObjectNode()
+                eventually { reply = json.readTree(cli.toolReply(plan, "check$i")) as tools.jackson.databind.node.ObjectNode }
+                assertEquals(expected != null, reply.path("success").asBoolean(), name)
+                if (expected != null) assertEquals(expected, reply.path("contentItems").path(0).path("text").stringValue())
+            }
+            assertEquals("The visible answer is seven.", file.readText())
+            assertFalse(Files.exists(workspace.resolve("changed.txt")))
+            cli.release("answered-tools")
+            completed(run)
+        }
+        assertContains(browser.get("/runs/$run/tasks/plan/transcript").body, "Assignment complete.")
+    }
 
     private fun restrictedAssignment(aiProvider: String) {
         val sourceMap = home.resolve("test-source-map.md").also { it.writeText("# Source map\n") }
@@ -187,7 +267,7 @@ profiles:
 
         home.resolve("agents/writer.md").writeText("---\ncli: codex\ntools: [Bash]\nsandbox: read-only\n---\nWrite plainly.\n")
         val configured = start("assignment-parity", "configured tool")
-        assertContains(browser.get(notification(configured)).body, "Restricted Assignment cannot start with tools or Limits.")
+        assertContains(browser.get(notification(configured)).body, "Review legacy access on the Agent writer")
         assertFalse(cli.launched(AssignmentKey(configured, "plan")))
     }
 
@@ -418,6 +498,8 @@ profiles:
             dir.resolve("assignment-launches/${key.path}/$turn")
 
         fun launched(key: AssignmentKey, turn: Int = 1) = Files.exists(launch(key, turn))
+
+        fun toolReply(key: AssignmentKey, label: String) = launch(key, 1).resolve("$label.json").readText()
 
         fun argv(key: AssignmentKey) = launch(key, 1).resolve("argv").readLines()
 

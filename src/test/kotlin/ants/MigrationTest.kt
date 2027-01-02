@@ -482,7 +482,8 @@ class MigrationTest : AntsTest() {
             "claude" to mapOf("model" to "sonnet", "effort" to "medium", "seeded" to true),
         ), metadata["model-pairs"])
         assertEquals("codex", metadata["cli"])
-        assertEquals("read-only", metadata["sandbox"])
+        assertEquals(mapOf("sandbox" to "read-only"), metadata["legacy-tool-access"])
+        assertEquals("Glob, Grep, Read", metadata["tools"])
         val migrated = file.readText()
         migration.migrate()
         assertEquals(migrated, file.readText())

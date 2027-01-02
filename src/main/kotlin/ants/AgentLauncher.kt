@@ -64,6 +64,7 @@ class AgentLauncher(
     private val names: RunNames,
     private val scopes: Scopes,
     private val protectedCommands: ProtectedCommands,
+    private val mcpServer: Mcp,
     private val scriptTools: ScriptTools,
     private val widgetTools: WidgetTools,
     private val scripts: Scripts,
@@ -251,9 +252,10 @@ class AgentLauncher(
             if (ticketed(task, run, workspace)) return
             migration.unmigrated(task)?.let { throw Failed(it) }
             val agent = Links(task.extensionProperties::get).agent(catalogue)
+            Agent.sandboxError(agent.cli, agent.sandbox)?.let { throw Failed(it) }
             val taskLevel = migration.taskLevel(task, agent.cli)
             val onLevel = reachedLevel(task, agent) ?: agent.firstLevel(taskLevel)
-            val restricted = restricted(task)
+            val restricted = restricted(task, agent)
             val launchLevel = agent.launchLevel(taskLevel, onLevel)
             nextLevel = agent.ladder.above(onLevel).takeUnless { restricted || launchLevel.problem(agent.cli) != null }
             if (hold(task, agent.cli)) return // keeping its choice for the launch after the reset
@@ -433,7 +435,7 @@ class AgentLauncher(
         val (skill, used) = skills(held.extensionProperties, agent, held.activityId)
         val last = Transcript.file(workspace, key).resolveSibling("session")
         val resumed = last.exists()
-        val restricted = restricted(held)
+        val restricted = restricted(held, agent)
         fun binding(id: String) = SavedSession(id, run, key, held.processInstanceId, held.activityId, agent.cli, restricted)
         var session = if (resumed) savedSession(last).id.also { requireSession(last, binding(it)) } else null
         val launchId = session ?: UUID.randomUUID().toString().takeIf { agent.cli == "claude" }
@@ -550,16 +552,19 @@ class AgentLauncher(
         level: Level = agent.launchLevel(migration.taskLevel(task, agent.cli)),
     ): Map<*, *> {
         level.problem(agent.cli)?.let { throw Failed(it) }
-        val restricted = restricted(task)
+        val access = AgentAccess(agent)
+        if (access.reviewRequired) throw Failed("Review legacy access on the Agent ${agent.name} and publish its tool permissions before starting this Task.")
+        val restricted = restricted(task, agent)
+        val agentTools = (catalogue.tools(agent) + granted(task).filter(AgentAccess::supported)).distinct()
         if (restricted) {
             val unsupported = listOfNotNull(
                 "a missing Assignment".takeIf { task.extensionProperties[ASSIGNMENT].isNullOrBlank() },
                 "Skills".takeIf { skill != null || used.isNotEmpty() },
                 "Scripts".takeIf { agent.scripts.isNotEmpty() || !task.extensionProperties[SCRIPTS].isNullOrBlank() },
-                "tools or Limits".takeIf { catalogue.tools(agent).isNotEmpty() || granted(task).isNotEmpty() },
-                "a writable sandbox".takeIf { agent.cli == "codex" && agent.sandbox != "read-only" },
+                "tools or Limits (${agentTools.filterNot { it in AgentAccess.READ_TOOLS }.joinToString()})"
+                    .takeIf { agentTools.any { it !in AgentAccess.READ_TOOLS } },
             )
-            if (unsupported.isNotEmpty()) throw Failed("Restricted Assignment cannot start with ${unsupported.joinToString()}.")
+            if (unsupported.isNotEmpty()) throw Failed("Restricted Assignment cannot start with ${unsupported.joinToString()}. Review the Task and its Agent's tools.")
         }
         subscriptions.check(agent.cli).startProblem?.let { throw Failed(it) }
         if (agent.cli == "claude") refuseBareByDefault(agent.cli, workspace)
@@ -570,6 +575,11 @@ class AgentLauncher(
         // A called Process's Task uses its top Run's Profile: [run] is the top Run.
         val source = scopes.of(run)
         val vault = vault(task, source)
+        val reads = if (restricted && agentTools.isNotEmpty())
+            ReadOnlyTools(cwd, agentTools,
+                listOfNotNull(store.file, store.keyFile, settings.file, answerHistory(task), home.resolve("scripts"), home.resolve("drafts/scripts")) +
+                    settings.vaults().values.map(Settings::expand))
+        else null
         // At normal, a Run's hand-off line and flags stay as they were.
         val verbosity = source.verbosity.takeIf { it != Verbosity.NORMAL }
         // The Task's result schema; Checks refuse one that isn't valid.
@@ -582,7 +592,11 @@ class AgentLauncher(
             ?.let { Files.newInputStream(it, NOFOLLOW_LINKS).bufferedReader().use { reader -> reader.readText() } }
         val prompt = if (!handedOff) instruction.orEmpty()
         else handOff(agent.cli, task, skill, used, cwd, vault, source.sourceMap(settings), repos, verbosity) +
-            (if (restricted) "\n\nThis Assignment uses the supplied text and inputs. Local tools and file access are unavailable." else "") +
+            (when {
+                reads != null -> "\n\nThis Assignment may read or search files with its Ants tools. File changes and commands are unavailable."
+                restricted -> "\n\nThis Assignment uses the supplied text and inputs. Local tools and file access are unavailable."
+                else -> ""
+            }) +
             (profile?.let { "\n\nRun Profile instructions:\n$it" } ?: "") +
             (verbosity?.takeIf { restricted }?.let { "\n\n" + catalogue.verbosityFile.readText() } ?: "") +
             task.extensionProperties[ASSIGNMENT]?.takeIf { skill == null }?.let { "\n\n$it" }.orEmpty() + "\n\n$RANKING" +
@@ -593,7 +607,7 @@ class AgentLauncher(
         val gated = vault?.takeIf { "approval" in inputs && (inputs["approval"] as? Map<*, *>)?.get("approved") != true }
         if (restricted && referencedImages(prompt, home).isNotEmpty()) throw Failed("Restricted Assignments do not support image inputs.")
         if (restricted && agent.cli == "codex")
-            return appServerAssignment(task, instance, agent, run, cwd, transcript, started, prompt, ResultContract.strict(output), judge, level)
+            return appServerAssignment(task, instance, agent, run, cwd, transcript, started, prompt, ResultContract.strict(output), judge, level, reads)
         if (agent.cli == "codex") return codex(task, instance, agent, run, workspace, cwd, vault.takeIf { gated == null }, transcript, session, started, prompt, ResultContract.strict(output), judge, level)
         val shared = if (cwd == workspace) emptyList() else listOf("--add-dir", "$workspace") // what an instance's links lead to
         val places = vault?.let { listOf("--add-dir", "$it") }.orEmpty() // the Vault's path goes nowhere else (ADR 0002)
@@ -601,22 +615,25 @@ class AgentLauncher(
             .plus(if (verbosity == null) emptyList() else listOf("--add-dir", "${catalogue.verbosityFile.parent}"))
         val selectedScripts = if (restricted) emptyList() else allowedScripts(task.extensionProperties, agent)
         val tools = scriptTools.of(selectedScripts, workspace, run, task.activityId)
-        val agentTools = if (restricted) emptyList() else (catalogue.tools(agent) + granted(task)).distinct()
         val allowed = protectedCommands.allowed(agentTools)
         val posting = WidgetTools.allowed(agentTools)
         // Every claude Agent is offered PostToWidget, so claude refuses it to one not allowed it and the user decides.
-        val (token, mcp) = if (restricted) null to """{"mcpServers":{}}"""
-        else protectedCommands.open(workspace, tools + widgetTools.of(posting, run, task.activityId), allowed)
+        val (token, mcp) = when {
+            reads != null -> mcpServer.open(reads)
+            restricted -> null to """{"mcpServers":{}}"""
+            else -> protectedCommands.open(workspace, tools + widgetTools.of(posting, run, task.activityId), allowed)
+        }
         val process = runCatching {
             val skills = listOfNotNull(skill) + used
-            val antsTools = listOfNotNull(RUN_TOOL.takeIf { allowed.isNotEmpty() }) + tools.tools.map { Mcp.CLAUDE_PREFIX + it["name"] } +
+            val antsTools = if (restricted) reads?.tools.orEmpty().map { Mcp.CLAUDE_PREFIX + it["name"] }
+            else listOfNotNull(RUN_TOOL.takeIf { allowed.isNotEmpty() }) + tools.tools.map { Mcp.CLAUDE_PREFIX + it["name"] } +
                 listOfNotNull(WidgetTools.LIST_RULE, WidgetTools.POST_RULE.takeIf { posting != null })
             val extras = if (restricted) emptyList() else shared + places
-            cli(agent.cli, cwd, flags(agent, agentTools, level, cwd, schema, skills, skillsFolder(workspace, instance, skills), session!!, resume, mcp, antsTools, workspace, gated?.let { listOf("Write(/$it/**)", "Edit(/$it/**)") }.orEmpty(), restricted) + extras)
+            cli(agent.cli, cwd, flags(agent, agentTools.takeUnless { restricted }.orEmpty(), level, cwd, schema, skills, skillsFolder(workspace, instance, skills), session!!, resume, mcp, antsTools, workspace, gated?.let { listOf("Write(/$it/**)", "Edit(/$it/**)") }.orEmpty(), restricted) + extras)
                 .taskIdentity(run, task.activityId, instance)
                 .apply { if (restricted) environment()["ENABLE_TOOL_SEARCH"] = "false" }
                 .start()
-        }.onFailure { token?.let(protectedCommands::close) }.getOrThrow()
+        }.onFailure { token?.let(mcpServer::close) }.getOrThrow()
         val stdin = Stdin(process.outputWriter(), name(task), home)
         clis[process] = run
         val stderr = drain(process)
@@ -684,11 +701,13 @@ class AgentLauncher(
             stdin.close()
             stdins.remove(key(run, instance), stdin)
             clis -= process
-            token?.let(protectedCommands::close)
+            token?.let(mcpServer::close)
         }
     }
 
-    private fun restricted(task: LockedExternalTask) = task.extensionProperties[RESTRICTED_ASSIGNMENT] == "true"
+    private fun restricted(task: LockedExternalTask, agent: Agent) =
+        task.extensionProperties[RESTRICTED_ASSIGNMENT] == "true" || AgentAccess(agent).isolated ||
+            agent.cli == "codex" && !task.extensionProperties[ASSIGNMENT].isNullOrBlank() && task.extensionProperties[SKILLS].isNullOrBlank()
 
     private data class SavedSession(
         val id: String, val run: String?, val instance: String?, val process: String?,
@@ -984,7 +1003,7 @@ class AgentLauncher(
             // Skill, for the Skills [skillsFolder] loads: which are loaded is what limits them, not a Skill(x) rule.
             "--tools", (tools.map { it.substringBefore('(') } + skill.orEmpty()).distinct().joinToString(","),
             // claude checks a Write against Edit rules and ignores a Write(path) one, so a Write limit also goes out as Edit
-            "--allowedTools", (tools + tools.filter { it.startsWith("Write(") }.map { "Edit(" + it.removePrefix("Write(") } + skill.orEmpty() + antsTools.takeUnless { restricted }.orEmpty()).distinct().joinToString(","),
+            "--allowedTools", (tools + tools.filter { it.startsWith("Write(") }.map { "Edit(" + it.removePrefix("Write(") } + skill.orEmpty() + antsTools).distinct().joinToString(","),
         ) + subagents + (if (disallowed.isEmpty()) emptyList() else listOf("--disallowedTools", disallowed.joinToString(","))) + (skillsFolder?.let { listOf("--add-dir", "$it") } ?: emptyList()) +
             // A symlinked Skill's files can be read only with its real folder added too.
             skills.flatMap { listOf("--add-dir", it.folder.toString()) } + level.flags +
@@ -1017,7 +1036,9 @@ class AgentLauncher(
         // Probed on claude 2.1.295 against a fake API: rules such as `Bash(git log *)` are accepted in `--agents`
         // tools, but a Subagent's permissions are its Task's (`--allowedTools` under dontAsk), so they narrow nothing more.
         val resolved = catalogue.agents(withHidden = true).map { it.name }.distinct().mapNotNull { runCatching { catalogue.agent(it) }.getOrNull() }
-        val offered = resolved.filter { it.subagent && it.cli == "claude" }.associate { agent ->
+        val candidates = resolved.filter { it.subagent && it.cli == "claude" }
+        val excluded = candidates.filter { AgentAccess(it).let { access -> access.isolated || access.reviewRequired } }.map { it.name }
+        val offered = candidates.filterNot { it.name in excluded }.associate { agent ->
             agent.name to listOfNotNull(
                 "description" to catalogue.description(agent),
                 "prompt" to agent.instructions,
@@ -1027,7 +1048,8 @@ class AgentLauncher(
         }
         val allowed = agentTool.takeIf { rules -> rules.all { '(' in it } }
             ?.flatMap { it.substringAfter('(').removeSuffix(")").split(',').map(String::trim) }
-        val denied = allowed?.let { (BUILT_IN_SUBAGENTS + offered.keys).filter { it !in allowed }.map { "Agent($it)" } }.orEmpty()
+        val denied = (excluded + allowed?.let { (BUILT_IN_SUBAGENTS + offered.keys).filter { it !in allowed } }.orEmpty())
+            .map { "Agent($it)" }
         return (if (offered.isEmpty()) emptyList() else listOf("--agents", json.writeValueAsString(offered))) to denied
     }
 

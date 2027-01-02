@@ -79,8 +79,8 @@ class CodexTest : AntsTest() {
     }
 
     @Test
-    fun `a codex Agent Task runs codex exec on Ants' own codex home, with a sandbox instead of tools, and completes`() {
-        codexTask("sandbox: read-only\nmodel: gpt-5-codex\n")
+    fun `a codex Agent Task runs codex exec on Ants' own codex home, for an implicit legacy Skill definition and completes`() {
+        codexTask("model: gpt-5-codex\n")
         codex.session(
             "draft", started, turn,
             """{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Writing a **short** draft."}}""",
@@ -95,7 +95,7 @@ class CodexTest : AntsTest() {
         val argv = launch.argv
         assertEquals(listOf("exec", "--json"), argv.take(2))
         assertEquals("-", argv.last()) // the prompt comes on stdin, read to its end
-        assertEquals("read-only", launch.flag("--sandbox"))
+        assertEquals("workspace-write", launch.flag("--sandbox"))
         assertEquals("gpt-5-codex", launch.flag("-m"))
         assertContains(argv, "--skip-git-repo-check")
         assertContains(argv, "developer_instructions=\"Write plainly.\"")
