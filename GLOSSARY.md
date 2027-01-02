@@ -34,8 +34,9 @@ _Avoid_: AI task, service task
 
 **Assignment**:
 What an Agent Task asks its Agent to do: the job, what to read and what to hand back.
-A restricted Assignment hands back a typed **Result**. When its **Agent** grants file access, Ants
-provides read and search tools scoped to the Task's directory.
+A restricted Assignment hands back a typed **Result**. Its **Agent** can grant read and search
+access to Task and shared Run files, document creation and editing within specific **Limits**
+anchored to either directory, and read-only Git commands in a Task clone.
 _Avoid_: instruction, prompt, brief, task description
 
 **User Task**:

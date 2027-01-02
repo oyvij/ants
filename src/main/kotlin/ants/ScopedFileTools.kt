@@ -14,6 +14,7 @@ import java.nio.file.StandardOpenOption.READ
 import java.nio.file.StandardOpenOption.WRITE
 import java.nio.file.attribute.BasicFileAttributeView
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.UUID
 
 /** File operations for isolated Assignments. Paths resolve relative to directory handles without following links. */
@@ -41,8 +42,8 @@ internal class ScopedFileTools(cwd: Path, workspace: Path, enabled: List<String>
             "root" to mapOf("type" to "string", "enum" to roots.keys.toList(), "description" to "Task directory by default, or the shared Run directory."),
         ), optional = setOf("root"))
     } + listOfNotNull(
-        documentTool("create_file", "Create a new document in the Task directory within your Write Limits.").takeIf { writes.isNotEmpty() },
-        documentTool("edit_file", "Replace the text of an existing document in the Task directory within your Edit Limits.").takeIf { edits.isNotEmpty() },
+        documentTool("create_file", "Create a new document within your Write Limits.", writes),
+        documentTool("edit_file", "Replace the text of an existing document within your Edit Limits.", edits),
     )
 
     init {
@@ -78,17 +79,18 @@ internal class ScopedFileTools(cwd: Path, workspace: Path, enabled: List<String>
         if (limits.isEmpty()) return "This tool is unavailable for the Assignment." to true
         val value = arguments["path"] as? String
         val content = arguments["content"] as? String
-        if (arguments.keys != setOf("path", "content") || value.isNullOrEmpty() || value.length > 512 ||
+        if (arguments.keys.any { it !in setOf("path", "content", "root") } || value.isNullOrEmpty() || value.length > 512 ||
             content == null || content.length > MAX_BYTES)
             return "Supply a relative document path and up to 64 KiB of UTF-8 text." to true
 
         val bytes = content.toByteArray(Charsets.UTF_8)
         if (bytes.size > MAX_BYTES) return "Supply up to 64 KiB of UTF-8 text." to true
-        val root = roots.getValue("task")
+        val scope = arguments["root"] ?: "task"
+        val root = (scope as? String)?.let(roots::get) ?: return "Choose the task or run root." to true
         return try {
             val path = Path.of(value)
             if (!relative(path) || !visible(root, path) || path.getName(0).toString() == "repos" ||
-                limits.none { it.matches(path) })
+                limits.none { roots.getValue(it.scope) == root && it.pattern.matches(path) })
                 return "This path is outside the Assignment's document Limits." to true
             inRoot(root) { directory ->
                 val parent = path.parent
@@ -116,7 +118,7 @@ internal class ScopedFileTools(cwd: Path, workspace: Path, enabled: List<String>
         try {
             directory.move(staging, target, name)
         } catch (error: IOException) {
-            runCatching { directory.deleteDirectory(staging) }
+            runCatching { directory.deleteDirectory(staging) }.exceptionOrNull()?.let(error::addSuppressed)
             throw error
         }
     }
@@ -125,7 +127,7 @@ internal class ScopedFileTools(cwd: Path, workspace: Path, enabled: List<String>
         if (edit && !attributes(directory, file).isRegularFile)
             throw ScopeRefusal("Only an existing regular document can be edited.")
         val destination = if (edit) Path.of(".ants-document-${UUID.randomUUID()}") else file
-        val channel = directory.newByteChannel(destination, setOf(WRITE, CREATE_NEW, NOFOLLOW_LINKS))
+        val channel = directory.newByteChannel(destination, setOf(WRITE, CREATE_NEW, NOFOLLOW_LINKS), PRIVATE_DOCUMENT)
         try {
             channel.use {
                 val buffer = ByteBuffer.wrap(bytes)
@@ -134,7 +136,7 @@ internal class ScopedFileTools(cwd: Path, workspace: Path, enabled: List<String>
             // Replacing the directory entry keeps other hard links to the original inode untouched.
             if (edit) directory.move(destination, directory, file)
         } catch (error: IOException) {
-            runCatching { directory.deleteFile(destination) }
+            runCatching { directory.deleteFile(destination) }.exceptionOrNull()?.let(error::addSuppressed)
             throw error
         }
     }
@@ -234,24 +236,36 @@ internal class ScopedFileTools(cwd: Path, workspace: Path, enabled: List<String>
 
     private class ScopeRefusal(message: String) : RuntimeException(message)
 
+    private class DocumentLimit(val scope: String, val pattern: PathMatcher)
+
     companion object {
         fun supports(rule: String) = rule in AgentAccess.READ_TOOLS || documentLimit(rule) != null
 
-        private fun documentLimits(enabled: List<String>, permission: String): List<PathMatcher> =
+        private fun documentLimits(enabled: List<String>, permission: String): List<DocumentLimit> =
             enabled.filter { it.startsWith("$permission(") }.mapNotNull(::documentLimit)
 
-        private fun documentLimit(rule: String): PathMatcher? {
+        private fun documentLimit(rule: String): DocumentLimit? {
             if (!rule.endsWith(')') || rule.substringBefore('(') !in setOf("Write", "Edit")) return null
-            val pattern = rule.substringAfter('(', "").dropLast(1).removePrefix("./")
+            val target = rule.substringAfter('(', "").dropLast(1)
+            val scope = if (target.startsWith('/')) "run" else "task"
+            val pattern = target.removePrefix("/").removePrefix("./")
             if (pattern.isBlank() || pattern.startsWith('/') || pattern.startsWith('~') ||
                 pattern.split('/').any { it in setOf("", ".", "..") } || '\\' in pattern) return null
-            return runCatching { FileSystems.getDefault().getPathMatcher("glob:$pattern") }.getOrNull()
+            val matcher = runCatching { FileSystems.getDefault().getPathMatcher("glob:$pattern") }.getOrNull() ?: return null
+            return DocumentLimit(scope, matcher)
         }
 
-        private fun documentTool(name: String, description: String) =
-            Mcp.tool(name, description, mapOf("path" to "Relative document path", "content" to "Complete UTF-8 document text"))
+        private fun documentTool(name: String, description: String, limits: List<DocumentLimit>) =
+            limits.takeIf { it.isNotEmpty() }?.let {
+                Mcp.tool(name, description, mapOf(
+                    "path" to "Relative document path",
+                    "content" to "Complete UTF-8 document text",
+                    "root" to mapOf("type" to "string", "enum" to listOf("task", "run"),
+                        "description" to "Task directory by default. Select run for a Limit anchored to the shared Run directory."),
+                ), optional = setOf("root"))
+            }
 
-
+        private val PRIVATE_DOCUMENT = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
         const val MAX_BYTES = 64 * 1024
         val PRIVATE_NAMES = setOf("secrets.yaml", "safe.yaml", "settings.yaml")
         val INTERNAL_FOLDERS = setOf("tasks", "instances")

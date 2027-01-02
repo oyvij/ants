@@ -12,12 +12,15 @@ import java.util.concurrent.TimeUnit.SECONDS
 
 /** A checked Git argv in a network-isolated namespace containing one read-only clone. */
 internal class ScopedGitTools(
-    private val cwd: Path,
+    cwd: Path,
+    workspace: Path,
     rules: List<String>,
-    private val protectedPrefixes: List<List<String>>,
+    private val isProtected: (List<String>) -> Boolean,
     protectedPaths: List<Path>,
     gitCommand: String,
 ) : McpTools {
+    private val taskRoot = cwd.toAbsolutePath().normalize()
+    private val runRoot = workspace.toAbsolutePath().normalize()
     private val limits = rules.mapNotNull(::limit)
     private val protected = protectedPaths.map { it.toAbsolutePath().normalize() }
     private val sandbox = executable("bwrap")
@@ -45,32 +48,63 @@ internal class ScopedGitTools(
         if (name != "inspect_git") return "This tool is unavailable for the Assignment." to true
         val repo = arguments["repository"] as? String
         val args = (arguments["args"] as? List<*>)?.filterIsInstance<String>()
-        if (arguments.keys != setOf("repository", "args") || repo == null || !REPO.matches(repo) ||
+        if (arguments.keys != setOf("repository", "args") || repo.isNullOrBlank() || !REPO.matches(repo) || repo.startsWith('.') ||
             args.isNullOrEmpty() || args.size != (arguments["args"] as List<*>).size || args.size > 32 ||
             args.drop(1).any { !safeArgument(it) })
             return "Choose a clone by name and supply a plain read-only Git subcommand and arguments." to true
         val command = listOf("git") + args
-        if (protectedPrefixes.any { command.take(it.size) == it } ||
-            limits.none { (prefix, rest) -> args == prefix || rest && args.take(prefix.size) == prefix })
+        if (isProtected(command) || limits.none { it.matches(args) })
             return "This Git command is outside the Assignment's command Limits." to true
 
-        // Bubblewrap sees one clone and its metadata. A linked clone or worktree may refer to another scope.
-        val clone = cwd.toAbsolutePath().normalize().resolve("repos").resolve(repo)
+        val clone = taskRoot.resolve("repos").resolve(repo)
         return try {
-            if (protected.any { clone.startsWith(it) || it.startsWith(clone) } ||
-                clone.toRealPath() != clone || !Files.isDirectory(clone.resolve(".git"), NOFOLLOW_LINKS))
-                return "Choose a physical Git clone in this Task's repos directory." to true
+            if (!physicalDirectory(clone)) return "Choose a physical Git clone in this Task's repos directory." to true
+            val metadata = metadataArgs(clone, repo) ?: return "Ants could not verify this Task's Git metadata." to true
             val flags = if (args.first() in setOf("diff", "show", "log"))
                 listOf("--no-ext-diff", "--no-textconv", "--ignore-submodules=all") else emptyList()
             execute(sandboxArgs() + listOf(
                 "--ro-bind", clone.toString(), "/clone", "--chdir", "/clone",
-                "--setenv", "GIT_DIR", "/clone/.git", "--setenv", "GIT_WORK_TREE", "/clone",
+                "--setenv", "GIT_WORK_TREE", "/clone",
+            ) + metadata + listOf(
                 "--", GIT, "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "safe.directory=/clone",
                 args.first(),
             ) + flags + args.drop(1))
         } catch (_: IOException) {
             "The requested Git inspection could not run inside the clone sandbox." to true
         }
+    }
+
+    private fun physicalDirectory(path: Path) =
+        protected.none { path.startsWith(it) || it.startsWith(path) } &&
+            Files.isDirectory(path, NOFOLLOW_LINKS) && path.toRealPath() == path
+
+    private fun metadataArgs(clone: Path, repo: String): List<String>? {
+        val marker = clone.resolve(".git")
+        if (physicalDirectory(marker)) return listOf("--setenv", "GIT_DIR", "/clone/.git")
+        if (taskRoot.parent != runRoot.resolve("instances")) return null
+        val common = runRoot.resolve("repos").resolve(repo).resolve(".git")
+        if (!physicalDirectory(common)) return null
+        val instance = gitPointer(marker, "gitdir: ") ?: return null
+        if (instance.parent != common.resolve("worktrees") || !physicalDirectory(instance) ||
+            gitPointer(instance.resolve("gitdir"), "") != marker || gitMetadata(instance.resolve("commondir")) != "../..") return null
+
+        // Mount only this worktree's administration directory and hide the rest from its Git process.
+        return listOf(
+            "--ro-bind", common.toString(), "/shared-git", "--tmpfs", "/shared-git/worktrees",
+            "--ro-bind", instance.toString(), "/shared-git/worktrees/current",
+            "--setenv", "GIT_DIR", "/shared-git/worktrees/current", "--setenv", "GIT_COMMON_DIR", "/shared-git",
+        )
+    }
+
+    private fun gitPointer(file: Path, prefix: String): Path? {
+        val text = gitMetadata(file)?.takeIf { it.startsWith(prefix) } ?: return null
+        return runCatching { Path.of(text.removePrefix(prefix)).normalize() }.getOrNull()?.takeIf { it.isAbsolute }
+    }
+
+    private fun gitMetadata(file: Path): String? {
+        if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) return null
+        val bytes = Files.newInputStream(file, NOFOLLOW_LINKS).use { it.readNBytes(4097) }
+        return bytes.takeIf { it.size <= 4096 }?.toString(Charsets.UTF_8)?.trimEnd()
     }
 
     private fun sandboxArgs() = listOf(
@@ -101,10 +135,14 @@ internal class ScopedGitTools(
         }
     }
 
+    private class GitLimit(private val prefix: List<String>, private val allowTrailingArguments: Boolean) {
+        fun matches(args: List<String>) = args == prefix || allowTrailingArguments && args.take(prefix.size) == prefix
+    }
+
     companion object {
         private const val GIT = "/usr/bin/git"
         private const val MAX_OUTPUT = 256 * 1024
-        private val REPO = Regex("[A-Za-z0-9_][A-Za-z0-9._-]{0,127}")
+        private val REPO = Regex("""[^/\\\x00-\x1f]{1,255}""")
         private val ARG = Regex("[A-Za-z0-9_@][A-Za-z0-9._/@^~:{}+-]{0,255}")
         private val COUNT = Regex("(?:-[0-9]{1,3}|--max-count=[0-9]{1,3})")
         private val ARG_FLAGS = setOf(
@@ -115,13 +153,13 @@ internal class ScopedGitTools(
 
         fun supports(rule: String) = limit(rule) != null
 
-        private fun limit(rule: String): Pair<List<String>, Boolean>? {
+        private fun limit(rule: String): GitLimit? {
             if (!rule.startsWith("Bash(git ") || !rule.endsWith(')')) return null
             val args = rule.removePrefix("Bash(git ").dropLast(1).split(' ')
-            val rest = args.last() == "*"
-            val prefix = if (rest) args.dropLast(1) else args
+            val allowTrailingArguments = args.last() == "*"
+            val prefix = if (allowTrailingArguments) args.dropLast(1) else args
             if (prefix.firstOrNull() !in SUBCOMMANDS || prefix.drop(1).any { !safeArgument(it) }) return null
-            return prefix to rest
+            return GitLimit(prefix, allowTrailingArguments)
         }
 
         private fun safeArgument(arg: String) = arg in ARG_FLAGS || COUNT.matches(arg) ||

@@ -35,6 +35,8 @@ class ProtectedCommands(private val settings: Settings, private val mcp: Mcp, pr
         }
     })
 
+    internal fun isProtected(args: List<String>) = prefixes().keys.any { args.take(it.size) == it }
+
     /** Ends [token], once its Task's session has ended. */
     fun close(token: String) = mcp.close(token)
 
