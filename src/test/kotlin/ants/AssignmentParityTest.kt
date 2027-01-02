@@ -23,6 +23,7 @@ import kotlin.test.assertTrue
 
 class AssignmentParityTest : AntsTest() {
     private val browser by lazy { browser().also { it.login() } }
+    private val http by lazy { HttpClient.newHttpClient() }
 
     @Autowired
     lateinit var migration: Migration
@@ -133,17 +134,6 @@ class AssignmentParityTest : AntsTest() {
         cli.session(AssignmentKey(run, "report"), cli.result("{}"))
         cli.ready()
 
-        val http = HttpClient.newHttpClient()
-        fun request(key: AssignmentKey, name: String, args: Map<String, String>): tools.jackson.databind.JsonNode {
-            val flags = cli.argv(key)
-            val server = json.readTree(flags[flags.indexOf("--mcp-config") + 1]).path("mcpServers").path("ants")
-            val body = json.writeValueAsString(mapOf("jsonrpc" to "2.0", "id" to 1, "method" to "tools/call",
-                "params" to mapOf("name" to name, "arguments" to args)))
-            val call = HttpRequest.newBuilder(URI(server.path("url").stringValue()))
-                .header("Authorization", server.path("headers").path("Authorization").stringValue())
-                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)).build()
-            return json.readTree(http.send(call, HttpResponse.BodyHandlers.ofString()).body())
-        }
         fun verify(key: AssignmentKey, checks: List<Triple<String, Map<String, String>, String?>>) {
             eventually { assertContains(cli.prompt(key), "read or search files") }
             if (provider == "claude") {
@@ -153,7 +143,7 @@ class AssignmentParityTest : AntsTest() {
             }
             checks.forEachIndexed { index, (name, args, expected) ->
                 val (success, result) = if (provider == "claude") {
-                    val reply = request(key, name, args).path("result")
+                    val reply = toolRequest(cli, key, name, args).path("result")
                     !reply.path("isError").asBoolean() to reply.path("content").path(0).path("text").stringValue()
                 } else {
                     lateinit var reply: tools.jackson.databind.JsonNode
@@ -172,8 +162,176 @@ class AssignmentParityTest : AntsTest() {
         cli.release("answered-shared")
         completed(run)
         if (provider == "claude")
-            assertContains(request(plan, "read_file", emptyMap()).path("error").path("message").stringValue(), "No live Agent Task")
+            assertContains(toolRequest(cli, plan, "read_file", emptyMap()).path("error").path("message").stringValue(), "No live Agent Task")
         assertContains(browser.get("/runs/$run/tasks/plan/transcript").body, "Assignment complete.")
+    }
+
+    private fun toolRequest(cli: Fixture, key: AssignmentKey, name: String, args: Map<String, Any>): tools.jackson.databind.JsonNode {
+        val json = JsonMapper.shared()
+        val flags = cli.argv(key)
+        val server = json.readTree(flags[flags.indexOf("--mcp-config") + 1]).path("mcpServers").path("ants")
+        val body = json.writeValueAsString(mapOf("jsonrpc" to "2.0", "id" to 1, "method" to "tools/call",
+            "params" to mapOf("name" to name, "arguments" to args)))
+        val call = HttpRequest.newBuilder(URI(server.path("url").stringValue()))
+            .header("Authorization", server.path("headers").path("Authorization").stringValue())
+            .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)).build()
+        return json.readTree(http.send(call, HttpResponse.BodyHandlers.ofString()).body())
+    }
+
+    @Test
+    fun `Claude Code applies document Limits to real file effects`() = documentLimits("claude")
+
+    @Test
+    fun `Codex applies document Limits to real file effects`() = documentLimits("codex")
+
+    private fun documentLimits(provider: String) {
+        val cli = restrictedFixture(provider, single = true)
+        home.resolve("agents/writer.md").writeText("""
+            ---
+            cli: $provider
+            tool-policy: shared
+            tools: Read, Write(scout/**), Edit(tickets/**)
+            ---
+            Work on the requested documents.
+        """.trimIndent())
+        val run = start("assignment-parity", "document limits")
+        val workspace = workspace(run)
+        val scout = workspace.resolve("scout").createDirectories()
+        val tickets = workspace.resolve("tickets").createDirectories()
+        val existing = tickets.resolve("existing.md").also { it.writeText("Original") }
+        val repository = workspace.resolve("repos/repo").createDirectories()
+        val outside = repository.resolve("code.txt").also { it.writeText("Repository") }
+        Files.createSymbolicLink(scout.resolve("link"), repository)
+        Files.createSymbolicLink(tickets.resolve("link.md"), outside)
+        val cases = listOf(
+            Triple("create_file", "scout/new.md", true),
+            Triple("create_file", "scout/nested/new.md", true),
+            Triple("create_file", "scout/new.md", false),
+            Triple("edit_file", "scout/new.md", false),
+            Triple("create_file", "tickets/new.md", false),
+            Triple("edit_file", "tickets/existing.md", true),
+            Triple("create_file", "scout/link/new.md", false),
+            Triple("edit_file", "tickets/link.md", false),
+            Triple("create_file", "scout/../repos/repo/new.md", false),
+            Triple("create_file", "scout-sibling/new.md", false),
+            Triple("edit_file", "repos/repo/code.txt", false),
+        )
+        val plan = AssignmentKey(run, "plan")
+        fun args(path: String) = mapOf("path" to path, "content" to "Updated document")
+        val json = JsonMapper.shared()
+        val calls = if (provider == "codex") cases.mapIndexed { index, (tool, path, _) ->
+            "call document$index $tool ${json.writeValueAsString(args(path))}"
+        } else emptyList()
+        cli.session(plan, calls + "wait checked-documents" + cli.result("""{"items":["a","b"]}"""))
+        cli.ready()
+
+        eventually { assertContains(cli.prompt(plan), "Each document or Git operation applies its own Limit") }
+        cases.forEachIndexed { index, (tool, path, allowed) ->
+            val success = if (provider == "claude") {
+                val reply = toolRequest(cli, plan, tool, args(path)).path("result")
+                assertTrue(reply.isObject)
+                !reply.path("isError").asBoolean()
+            } else {
+                var success = false
+                eventually { success = json.readTree(cli.toolReply(plan, "document$index")).path("success").asBoolean() }
+                success
+            }
+            assertEquals(allowed, success, "$tool $path")
+        }
+        assertEquals("Updated document", scout.resolve("new.md").readText())
+        assertEquals("Updated document", scout.resolve("nested/new.md").readText())
+        assertEquals("Updated document", existing.readText())
+        assertEquals("Repository", outside.readText())
+        assertFalse(Files.exists(repository.resolve("new.md")))
+        cli.release("checked-documents")
+        completed(run)
+    }
+
+    @Test
+    fun `Claude Code confines approved Git to its clone`() = gitLimits("claude")
+
+    @Test
+    fun `Codex confines approved Git to its clone`() = gitLimits("codex")
+
+    private fun gitLimits(provider: String) {
+        val cli = restrictedFixture(provider, "protected-commands:\n  git show --stat: []\n", single = true)
+        home.resolve("agents/writer.md").writeText("""
+            ---
+            cli: $provider
+            tool-policy: shared
+            tools: Bash(git log *), Bash(git diff *), Bash(git show *), Bash(git merge-base *)
+            ---
+            Inspect the requested repository.
+        """.trimIndent())
+        val run = start("assignment-parity", "git limits")
+        val plan = AssignmentKey(run, "plan")
+        val namespaces = runCatching {
+            ProcessBuilder("bwrap", "--unshare-all", "--ro-bind", "/", "/", "--", "/bin/true")
+                .redirectError(ProcessBuilder.Redirect.DISCARD).start().waitFor() == 0
+        }.getOrDefault(false)
+        if (!namespaces) {
+            assertContains(browser.get(notification(run)).body, "Ants cannot enforce read-only Git")
+            assertFalse(cli.launched(plan))
+            return
+        }
+        val repo = workspace(run).resolve("repos/repo").createDirectories()
+        fun git(vararg args: String): String {
+            val process = ProcessBuilder(listOf("git", "-C", repo.toString()) + args)
+                .redirectErrorStream(true).start()
+            val text = process.inputReader().use { it.readText() }.trim()
+            assertEquals(0, process.waitFor(), text)
+            return text
+        }
+        git("init", "-q")
+        val file = repo.resolve("code.txt").also { it.writeText("First version\n") }
+        git("add", "code.txt")
+        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Initial source")
+        val head = git("rev-parse", "HEAD")
+        file.writeText("Second version\n")
+        Files.createSymbolicLink(repo.resolveSibling("linked"), repo)
+        val cases = listOf(
+            Triple("repo", listOf("log", "--oneline", "-1"), "Initial source"),
+            Triple("repo", listOf("diff", "HEAD", "--", "code.txt"), "+Second version"),
+            Triple("repo", listOf("show", "HEAD:code.txt"), "First version"),
+            Triple("repo", listOf("merge-base", "HEAD", "HEAD"), head),
+            Triple("repo", listOf("show", "--stat", "HEAD"), null),
+            Triple("repo", listOf("diff", "--output=changed.txt"), null),
+            Triple("repo", listOf("reset", "--hard"), null),
+            Triple("repo", listOf("diff", "--no-index", "code.txt", "/etc/passwd"), null),
+            Triple("linked", listOf("log", "-1"), null),
+        )
+        fun args(name: String, command: List<String>) = mapOf("repository" to name, "args" to command)
+        val json = JsonMapper.shared()
+        val calls = if (provider == "codex") cases.mapIndexed { number, (name, command, _) ->
+            "call git$number inspect_git ${json.writeValueAsString(args(name, command))}"
+        } else emptyList()
+        cli.session(plan, calls + "wait checked-git" + cli.result("""{"items":["a","b"]}"""))
+        cli.ready()
+        eventually { assertContains(cli.prompt(plan), "Each document or Git operation applies its own Limit") }
+        val offered = if (provider == "claude") {
+            val flags = cli.argv(plan)
+            flags[flags.indexOf("--allowedTools") + 1].split(",").map { it.removePrefix("mcp__ants__") }
+        } else {
+            json.readTree(cli.dynamicTools(plan)).map { it.path("name").asString() }
+        }
+        assertEquals(listOf("inspect_git"), offered)
+        cases.forEachIndexed { number, (name, command, expected) ->
+            val (success, result) = if (provider == "claude") {
+                val reply = toolRequest(cli, plan, "inspect_git", args(name, command)).path("result")
+                assertTrue(reply.isObject)
+                !reply.path("isError").asBoolean() to reply.path("content").path(0).path("text").asString()
+            } else {
+                lateinit var reply: tools.jackson.databind.JsonNode
+                eventually { reply = json.readTree(cli.toolReply(plan, "git$number")) }
+                reply.path("success").asBoolean() to reply.path("contentItems").path(0).path("text").asString()
+            }
+            assertEquals(expected != null, success, "$command $result")
+            if (expected != null) assertContains(result, expected)
+        }
+        assertFalse(Files.exists(repo.resolve("changed.txt")))
+        assertEquals("Second version\n", file.readText())
+        cli.release("checked-git")
+        completed(run)
     }
 
     private fun restrictedAssignment(aiProvider: String) {
@@ -304,11 +462,18 @@ profiles:
         assertFalse(cli.launched(plan, 2))
     }
 
-    private fun restrictedFixture(aiProvider: String, scope: String = ""): Fixture {
+    private fun restrictedFixture(aiProvider: String, scope: String = "", single: Boolean = false): Fixture {
         val cli = fixture(aiProvider, scope)
         home.resolve("agents/writer.md").writeText("---\ncli: $aiProvider\ntools: []\nsandbox: read-only\n---\nWrite plainly.\n")
-        val xml = javaClass.getResource("/assignment-parity.bpmn")!!.readText()
-            .replace("value=\"draft, notes\"", "value=\"\"")
+        val fixture = javaClass.getResource("/assignment-parity.bpmn")!!.readText()
+        val process = if (single) fixture.substringBefore("    <bpmn:serviceTask id=\"measure\"") + """
+            <bpmn:endEvent id="end" />
+            <bpmn:sequenceFlow id="f1" sourceRef="start" targetRef="plan" />
+            <bpmn:sequenceFlow id="f2" sourceRef="plan" targetRef="end" />
+          </bpmn:process>
+        </bpmn:definitions>
+        """ else fixture
+        val xml = process.replace("value=\"draft, notes\"", "value=\"\"")
             .replace(
                 """<operaton:property name="ants.skills" value="" />""",
                 """<operaton:property name="ants.skills" value="" />
@@ -513,6 +678,8 @@ profiles:
         fun launched(key: AssignmentKey, turn: Int = 1) = Files.exists(launch(key, turn))
 
         fun toolReply(key: AssignmentKey, label: String) = launch(key, 1).resolve("$label.json").readText()
+
+        fun dynamicTools(key: AssignmentKey) = launch(key, 1).resolve("tools.json").readText()
 
         fun argv(key: AssignmentKey) = launch(key, 1).resolve("argv").readLines()
 

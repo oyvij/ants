@@ -5,15 +5,22 @@ import java.nio.ByteBuffer
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.nio.file.PathMatcher
 import java.nio.file.SecureDirectoryStream
+import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.READ
+import java.nio.file.StandardOpenOption.WRITE
 import java.nio.file.attribute.BasicFileAttributeView
 import java.nio.file.attribute.BasicFileAttributes
+import java.util.UUID
 
-/** Read operations for isolated Assignments. Every file is opened relative to a directory handle without following links. */
-internal class ReadOnlyTools(cwd: Path, workspace: Path, enabled: List<String>, protectedPaths: List<Path>) : McpTools {
+/** File operations for isolated Assignments. Paths resolve relative to directory handles without following links. */
+internal class ScopedFileTools(cwd: Path, workspace: Path, enabled: List<String>, protectedPaths: List<Path>) : McpTools {
     private val roots = mapOf("task" to cwd.toAbsolutePath().normalize(), "run" to workspace.toAbsolutePath().normalize())
+    private val writes = documentLimits(enabled, "Write")
+    private val edits = documentLimits(enabled, "Edit")
     private val protected = protectedPaths.map { it.toAbsolutePath().normalize() }
     private val operations = listOf(
         Operation("Read", "read_file", "Read a UTF-8 text file.", "path", "Relative file path") { root, dir, value ->
@@ -33,17 +40,21 @@ internal class ReadOnlyTools(cwd: Path, workspace: Path, enabled: List<String>, 
             operation.argument to operation.hint,
             "root" to mapOf("type" to "string", "enum" to roots.keys.toList(), "description" to "Task directory by default, or the shared Run directory."),
         ), optional = setOf("root"))
-    }
+    } + listOfNotNull(
+        documentTool("create_file", "Create a new document in the Task directory within your Write Limits.").takeIf { writes.isNotEmpty() },
+        documentTool("edit_file", "Replace the text of an existing document in the Task directory within your Edit Limits.").takeIf { edits.isNotEmpty() },
+    )
 
     init {
         try {
             roots.values.distinct().forEach { root -> inRoot(root) {} }
         } catch (_: IOException) {
-            throw AgentLauncher.Failed("Ants cannot enforce read-only tools in this Task directory. Check its location and filesystem, or deselect the file tools on the Agent.")
+            throw AgentLauncher.Failed("Ants cannot enforce file tools in this Task directory. Check its location and filesystem, or deselect the file tools on the Agent.")
         }
     }
 
     override fun call(name: String, arguments: Map<*, *>): Pair<String, Boolean> {
+        if (name in setOf("create_file", "edit_file")) return document(name, arguments)
         val operation = operations[name] ?: return "This tool is unavailable for the Assignment." to true
         val argument = arguments[operation.argument] as? String
         if (arguments.keys.any { it != operation.argument && it != "root" } || argument.isNullOrEmpty() || argument.length > 512)
@@ -61,6 +72,73 @@ internal class ReadOnlyTools(cwd: Path, workspace: Path, enabled: List<String>, 
         }
     }
 
+    private fun document(name: String, arguments: Map<*, *>): Pair<String, Boolean> {
+        val edit = name == "edit_file"
+        val limits = if (edit) edits else writes
+        if (limits.isEmpty()) return "This tool is unavailable for the Assignment." to true
+        val value = arguments["path"] as? String
+        val content = arguments["content"] as? String
+        if (arguments.keys != setOf("path", "content") || value.isNullOrEmpty() || value.length > 512 ||
+            content == null || content.length > MAX_BYTES)
+            return "Supply a relative document path and up to 64 KiB of UTF-8 text." to true
+
+        val bytes = content.toByteArray(Charsets.UTF_8)
+        if (bytes.size > MAX_BYTES) return "Supply up to 64 KiB of UTF-8 text." to true
+        val root = roots.getValue("task")
+        return try {
+            val path = Path.of(value)
+            if (!relative(path) || !visible(root, path) || path.getName(0).toString() == "repos" ||
+                limits.none { it.matches(path) })
+                return "This path is outside the Assignment's document Limits." to true
+            inRoot(root) { directory ->
+                val parent = path.parent
+                if (parent == null) change(directory, path, bytes, edit)
+                else if (edit) inside(directory, parent, 0) { change(it, path.fileName, bytes, true) }
+                else inside(directory, parent, 0, { target, name ->
+                    createDirectory(root, directory, target, name)
+                }) { change(it, path.fileName, bytes, false) }
+            }
+            (if (edit) "Updated the document." else "Created the document.") to false
+        } catch (_: IllegalArgumentException) {
+            "Supply a valid relative document path." to true
+        } catch (_: IOException) {
+            "The document could not be changed within the Task directory." to true
+        } catch (error: ScopeRefusal) {
+            error.message.orEmpty() to true
+        }
+    }
+
+    private fun createDirectory(
+        root: Path, directory: SecureDirectoryStream<Path>, target: SecureDirectoryStream<Path>, name: Path,
+    ) {
+        // SecureDirectoryStream has no mkdir operation. Move a freshly made empty directory through open handles.
+        val staging = Files.createTempDirectory(root, ".ants-document-").fileName
+        try {
+            directory.move(staging, target, name)
+        } catch (error: IOException) {
+            runCatching { directory.deleteDirectory(staging) }
+            throw error
+        }
+    }
+
+    private fun change(directory: SecureDirectoryStream<Path>, file: Path, bytes: ByteArray, edit: Boolean) {
+        if (edit && !attributes(directory, file).isRegularFile)
+            throw ScopeRefusal("Only an existing regular document can be edited.")
+        val destination = if (edit) Path.of(".ants-document-${UUID.randomUUID()}") else file
+        val channel = directory.newByteChannel(destination, setOf(WRITE, CREATE_NEW, NOFOLLOW_LINKS))
+        try {
+            channel.use {
+                val buffer = ByteBuffer.wrap(bytes)
+                while (buffer.hasRemaining()) it.write(buffer)
+            }
+            // Replacing the directory entry keeps other hard links to the original inode untouched.
+            if (edit) directory.move(destination, directory, file)
+        } catch (error: IOException) {
+            runCatching { directory.deleteFile(destination) }
+            throw error
+        }
+    }
+
     private class Operation(
         val permission: String, val name: String, val description: String, val argument: String, val hint: String,
         val execute: (Path, SecureDirectoryStream<Path>, String) -> String,
@@ -69,22 +147,36 @@ internal class ReadOnlyTools(cwd: Path, workspace: Path, enabled: List<String>, 
     private fun <T> inRoot(root: Path, block: (SecureDirectoryStream<Path>) -> T): T =
         Files.newDirectoryStream(root.root).use { stream ->
             val secure = stream as? SecureDirectoryStream<Path> ?: throw IOException("Secure directory access unavailable")
-            inside(secure, root, 0, block)
+            inside(secure, root, 0, block = block)
         }
 
-    private fun <T> inside(directory: SecureDirectoryStream<Path>, path: Path, index: Int, block: (SecureDirectoryStream<Path>) -> T): T {
+    private fun <T> inside(
+        directory: SecureDirectoryStream<Path>, path: Path, index: Int,
+        create: ((SecureDirectoryStream<Path>, Path) -> Unit)? = null, block: (SecureDirectoryStream<Path>) -> T,
+    ): T {
         if (index == path.nameCount) return block(directory)
-        return directory.newDirectoryStream(path.getName(index), NOFOLLOW_LINKS).use { inside(it, path, index + 1, block) }
+        val name = path.getName(index)
+        val child = try {
+            directory.newDirectoryStream(name, NOFOLLOW_LINKS)
+        } catch (missing: NoSuchFileException) {
+            if (create == null) throw missing
+            create(directory, name)
+            directory.newDirectoryStream(name, NOFOLLOW_LINKS)
+        }
+        return child.use { inside(it, path, index + 1, create, block) }
     }
 
     private fun read(root: Path, directory: SecureDirectoryStream<Path>, argument: String): String {
         val path = Path.of(argument)
-        if (path.isAbsolute || path.any { it.toString() in setOf(".", "..", "") } || !visible(root, path))
+        if (!relative(path) || !visible(root, path))
             throw ScopeRefusal("This path is outside the Assignment's readable files.")
         val parents = path.parent
         return if (parents == null) contents(directory, path)
         else inside(directory, parents, 0) { contents(it, path.fileName) }
     }
+
+    private fun relative(path: Path) =
+        !path.isAbsolute && path.none { it.toString() in setOf(".", "..", "") }
 
     private fun visible(root: Path, path: Path): Boolean = path.none { it.toString().startsWith(".") || it.toString() in PRIVATE_NAMES } &&
         path.getName(0).toString() !in INTERNAL_FOLDERS && protected.none { root.resolve(path).startsWith(it) }
@@ -142,7 +234,24 @@ internal class ReadOnlyTools(cwd: Path, workspace: Path, enabled: List<String>, 
 
     private class ScopeRefusal(message: String) : RuntimeException(message)
 
-    private companion object {
+    companion object {
+        fun supports(rule: String) = rule in AgentAccess.READ_TOOLS || documentLimit(rule) != null
+
+        private fun documentLimits(enabled: List<String>, permission: String): List<PathMatcher> =
+            enabled.filter { it.startsWith("$permission(") }.mapNotNull(::documentLimit)
+
+        private fun documentLimit(rule: String): PathMatcher? {
+            if (!rule.endsWith(')') || rule.substringBefore('(') !in setOf("Write", "Edit")) return null
+            val pattern = rule.substringAfter('(', "").dropLast(1).removePrefix("./")
+            if (pattern.isBlank() || pattern.startsWith('/') || pattern.startsWith('~') ||
+                pattern.split('/').any { it in setOf("", ".", "..") } || '\\' in pattern) return null
+            return runCatching { FileSystems.getDefault().getPathMatcher("glob:$pattern") }.getOrNull()
+        }
+
+        private fun documentTool(name: String, description: String) =
+            Mcp.tool(name, description, mapOf("path" to "Relative document path", "content" to "Complete UTF-8 document text"))
+
+
         const val MAX_BYTES = 64 * 1024
         val PRIVATE_NAMES = setOf("secrets.yaml", "safe.yaml", "settings.yaml")
         val INTERNAL_FOLDERS = setOf("tasks", "instances")

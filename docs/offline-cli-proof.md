@@ -62,3 +62,19 @@ retains dormant rules and former sandbox settings for review and converts implic
 at startup or import. During the staged rollout, an implicit Codex definition that
 already lists Skills keeps its original integration for work that uses those Skills.
 An Assignment that selects no Skills uses the isolated route.
+
+Ticket [#444](https://github.com/oyvij/ants/issues/444) adds scoped document and Git tools to
+isolated Assignments. Both adapters use the same Ants implementation. `Write` creates a
+document and `Edit` replaces an existing document, each within its own relative Task directory
+Limit. Document paths cannot enter clones, internal folders, protected locations or symbolic
+links. The Git tool accepts permitted arguments to `log`, `diff`, `show` and `merge-base` against
+a physical clone in the Task directory. A Protected Command prefix always takes precedence.
+Git needs Bubblewrap with unprivileged namespaces and a compatible Git binary. The Task shows
+a launch refusal if Ants cannot provide the sandbox. Linked worktrees require a separate proof.
+
+In the local loopback proof, Claude Code 2.1.358 and Codex 0.180.0 each used the compiled Ants
+relay to create and edit documents in `scout/`, `tickets/`, `proposal/` and `walkthrough/`.
+Both returned the expected outputs for all four Git operations, refused out-of-scope and
+linked destinations, and left the clone unchanged. The Assignment parity tests exercise
+these operations through Ants and cover the launch refusal on hosts without namespaces.
+The shipped Lead Skill path still uses the staged Claude integration.

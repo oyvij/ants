@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit.SECONDS
 /** Runs an isolated Assignment in one local App Server. Its ephemeral thread is valid only in this process. */
 internal fun AgentLauncher.appServerAssignment(
     task: LockedExternalTask, instance: String, agent: Agent, run: String, cwd: Path, transcript: Transcript.Writer,
-    started: (String) -> Unit, prompt: String, schema: Map<*, *>, judge: AgentLauncher.Judge, level: Level, reads: McpTools?,
+    started: (String) -> Unit, prompt: String, schema: Map<*, *>, judge: AgentLauncher.Judge, level: Level, tools: McpTools?,
 ): Map<*, *> {
     val process = cli("codex", home, APP_SERVER_ARGS).taskIdentity(run, task.activityId, instance)
         .redirectError(ProcessBuilder.Redirect.DISCARD).start()
@@ -28,7 +28,7 @@ internal fun AgentLauncher.appServerAssignment(
             "cwd" to cwd.toAbsolutePath().toString(),
             "approvalPolicy" to "never", "sandbox" to "read-only", "ephemeral" to true,
             "environments" to emptyList<Any>(), "isolatedDynamicTools" to true,
-            "dynamicTools" to reads?.tools.orEmpty().map { it + ("type" to "function") },
+            "dynamicTools" to tools?.tools.orEmpty().map { it + ("type" to "function") },
             "baseInstructions" to "Complete the Assignment using the supplied inputs and available tools. Return the requested Result.",
             "developerInstructions" to agent.instructions,
         ))
@@ -46,17 +46,17 @@ internal fun AgentLauncher.appServerAssignment(
             val turnId = exchange.request("turn/start", mapOf(
                 "threadId" to threadId, "outputSchema" to schema, "effort" to level.effort,
                 "input" to listOf(mapOf("type" to "text", "text" to message)),
-            ), allowToolCalls = reads != null) { event ->
+            ), allowToolCalls = tools != null) { event ->
                 if (beforeResponse.size == 256) throw AgentLauncher.Failed("Codex App Server sent too many events before acknowledging the turn.")
                 beforeResponse.addLast(event)
             }.path("turn").requiredId("turn")
             var answer: String? = null
             val calls = mutableSetOf<String>()
             while (true) {
-                val event = beforeResponse.removeFirstOrNull() ?: exchange.read(allowToolCalls = reads != null)
+                val event = beforeResponse.removeFirstOrNull() ?: exchange.read(allowToolCalls = tools != null)
                 val params = event.path("params")
                 val method = event.path("method").stringValue("")
-                if (method == TOOL_CALL && reads != null && event.has("id")) {
+                if (method == TOOL_CALL && tools != null && event.has("id")) {
                     val call = params.path("callId").stringValue("")
                     val name = params.path("tool").stringValue("")
                     val arguments = params.path("arguments")
@@ -66,7 +66,7 @@ internal fun AgentLauncher.appServerAssignment(
                         throw AgentLauncher.Failed("Codex App Server sent an invalid tool call for this Assignment.")
                     }
                     requireActive(task)
-                    val (text, failed) = reads.call(name, appServerJson.convertValue(arguments, Map::class.java))
+                    val (text, failed) = tools.call(name, appServerJson.convertValue(arguments, Map::class.java))
                     exchange.toolResult(event.path("id"), text, failed)
                     continue
                 }
@@ -81,7 +81,7 @@ internal fun AgentLauncher.appServerAssignment(
                         if (eventTurn != turnId) continue
                         val item = params.path("item")
                         val type = item.path("type").stringValue("")
-                        if (type !in TEXT_ITEMS && !(reads != null && type == "dynamicToolCall")) throw AgentLauncher.Failed("Codex App Server sent an unsupported item in a restricted Assignment.")
+                        if (type !in TEXT_ITEMS && !(tools != null && type == "dynamicToolCall")) throw AgentLauncher.Failed("Codex App Server sent an unsupported item in a restricted Assignment.")
                         if (method != "item/completed" || type != "agentMessage") continue
                         answer = item.path("text").stringValue(null)
                             ?: throw AgentLauncher.Failed("Codex App Server sent a completed message without text.")
