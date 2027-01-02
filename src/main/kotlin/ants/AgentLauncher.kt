@@ -1049,7 +1049,7 @@ class AgentLauncher(
             agent.name to listOfNotNull(
                 "description" to catalogue.description(agent),
                 "prompt" to agent.instructions,
-                "tools" to catalogue.tools(agent).filter { it.substringBefore('(') !in OWN_TOOLS },
+                catalogue.subagentTools(agent)?.let { rules -> "tools" to rules.filter { it.substringBefore('(') !in OWN_TOOLS } },
                 agent.model?.let { "model" to it },
             ).toMap()
         }
