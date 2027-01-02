@@ -117,52 +117,62 @@ class AssignmentParityTest : AntsTest() {
             Triple("read_file", mapOf("path" to "../outside.txt"), null),
             Triple("Write", mapOf("path" to "changed.txt", "content" to "forbidden"), null),
         )
+        val parallel = AssignmentKey(run, "measure", "measure-1")
+        val sharedCases = listOf(
+            Triple("read_file", mapOf("root" to "run", "path" to "proof.txt"), "The visible answer is seven."),
+            Triple("read_file", mapOf("root" to "run", "path" to "instances/measure-2/note.txt"), null),
+        )
         val json = JsonMapper.shared()
-        val toolCalls = if (provider == "codex") cases.mapIndexed { i, (name, args, _) ->
-            "call check$i $name ${json.writeValueAsString(args)}"
-        } else emptyList()
-        cli.session(plan, toolCalls + "wait answered-tools" + cli.result("""{"items":["a","b"]}"""))
-        cli.session(AssignmentKey(run, "measure", "measure-1"), cli.result("""{"size":7}"""))
+        fun calls(checks: List<Triple<String, Map<String, String>, String?>>) =
+            if (provider == "codex") checks.mapIndexed { i, (name, args, _) -> "call check$i $name ${json.writeValueAsString(args)}" }
+            else emptyList()
+
+        cli.session(plan, calls(cases) + "wait answered-tools" + cli.result("""{"items":["a","b"]}"""))
+        cli.session(parallel, calls(sharedCases) + "wait answered-shared" + cli.result("""{"size":7}"""))
         cli.session(AssignmentKey(run, "measure", "measure-2"), cli.result("""{"size":7}"""))
         cli.session(AssignmentKey(run, "report"), cli.result("{}"))
         cli.ready()
-        eventually { assertContains(cli.prompt(plan), "read or search files") }
 
-        if (provider == "claude") {
-            val flags = cli.argv(plan)
-            val allowed = flags[flags.indexOf("--allowedTools") + 1].split(",")
-            assertEquals(setOf("mcp__ants__read_file", "mcp__ants__find_files", "mcp__ants__search_files"), allowed.toSet())
-            fun request(method: String, params: Map<String, Any> = emptyMap()): tools.jackson.databind.JsonNode {
-                val server = json.readTree(flags[flags.indexOf("--mcp-config") + 1]).path("mcpServers").path("ants")
-                val body = json.writeValueAsString(mapOf("jsonrpc" to "2.0", "id" to 1, "method" to method, "params" to params))
-                val call = HttpRequest.newBuilder(URI(server.path("url").stringValue()))
-                    .header("Authorization", server.path("headers").path("Authorization").stringValue())
-                    .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)).build()
-                val reply = HttpClient.newHttpClient().send(call, HttpResponse.BodyHandlers.ofString())
-                return json.readTree(reply.body())
-            }
-            for ((name, args, expected) in cases) {
-                val reply = request("tools/call", mapOf("name" to name, "arguments" to args)).path("result")
-                assertEquals(expected == null, reply.path("isError").asBoolean(), name)
-                if (expected != null) assertEquals(expected, reply.path("content").path(0).path("text").stringValue())
-            }
-            assertEquals("The visible answer is seven.", file.readText())
-            assertFalse(Files.exists(workspace.resolve("changed.txt")))
-            cli.release("answered-tools")
-            completed(run)
-            assertContains(request("tools/call", mapOf("name" to "read_file")).path("error").path("message").stringValue(), "No live Agent Task")
-        } else {
-            cases.forEachIndexed { i, (name, _, expected) ->
-                var reply = json.createObjectNode()
-                eventually { reply = json.readTree(cli.toolReply(plan, "check$i")) as tools.jackson.databind.node.ObjectNode }
-                assertEquals(expected != null, reply.path("success").asBoolean(), name)
-                if (expected != null) assertEquals(expected, reply.path("contentItems").path(0).path("text").stringValue())
-            }
-            assertEquals("The visible answer is seven.", file.readText())
-            assertFalse(Files.exists(workspace.resolve("changed.txt")))
-            cli.release("answered-tools")
-            completed(run)
+        val http = HttpClient.newHttpClient()
+        fun request(key: AssignmentKey, name: String, args: Map<String, String>): tools.jackson.databind.JsonNode {
+            val flags = cli.argv(key)
+            val server = json.readTree(flags[flags.indexOf("--mcp-config") + 1]).path("mcpServers").path("ants")
+            val body = json.writeValueAsString(mapOf("jsonrpc" to "2.0", "id" to 1, "method" to "tools/call",
+                "params" to mapOf("name" to name, "arguments" to args)))
+            val call = HttpRequest.newBuilder(URI(server.path("url").stringValue()))
+                .header("Authorization", server.path("headers").path("Authorization").stringValue())
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)).build()
+            return json.readTree(http.send(call, HttpResponse.BodyHandlers.ofString()).body())
         }
+        fun verify(key: AssignmentKey, checks: List<Triple<String, Map<String, String>, String?>>) {
+            eventually { assertContains(cli.prompt(key), "read or search files") }
+            if (provider == "claude") {
+                val flags = cli.argv(key)
+                val allowed = flags[flags.indexOf("--allowedTools") + 1].split(",")
+                assertEquals(setOf("mcp__ants__read_file", "mcp__ants__find_files", "mcp__ants__search_files"), allowed.toSet())
+            }
+            checks.forEachIndexed { index, (name, args, expected) ->
+                val (success, result) = if (provider == "claude") {
+                    val reply = request(key, name, args).path("result")
+                    !reply.path("isError").asBoolean() to reply.path("content").path(0).path("text").stringValue()
+                } else {
+                    lateinit var reply: tools.jackson.databind.JsonNode
+                    eventually { reply = json.readTree(cli.toolReply(key, "check$index")) }
+                    reply.path("success").asBoolean() to reply.path("contentItems").path(0).path("text").stringValue()
+                }
+                assertEquals(expected != null, success, name)
+                if (expected != null) assertEquals(expected, result)
+            }
+        }
+        verify(plan, cases)
+        assertEquals("The visible answer is seven.", file.readText())
+        assertFalse(Files.exists(workspace.resolve("changed.txt")))
+        cli.release("answered-tools")
+        verify(parallel, sharedCases)
+        cli.release("answered-shared")
+        completed(run)
+        if (provider == "claude")
+            assertContains(request(plan, "read_file", emptyMap()).path("error").path("message").stringValue(), "No live Agent Task")
         assertContains(browser.get("/runs/$run/tasks/plan/transcript").body, "Assignment complete.")
     }
 
@@ -403,8 +413,11 @@ profiles:
 
         val unexpected = start("assignment-parity", "unregistered")
         val failed = browser.get(notification(unexpected)).body
-        assertContains(failed, "$aiProvider exited with code 64")
-        assertContains(failed, "Unexpected Assignment request: $unexpected/plan/plan/start.1")
+        if (aiProvider == "codex") assertContains(failed, "Codex App Server exited with code 64.")
+        else {
+            assertContains(failed, "claude exited with code 64")
+            assertContains(failed, "Unexpected Assignment request: $unexpected/plan/plan/start.1")
+        }
         assertFalse(cli.launched(AssignmentKey(unexpected, "measure", "measure-1")))
     }
 

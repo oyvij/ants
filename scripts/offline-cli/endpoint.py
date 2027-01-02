@@ -8,7 +8,9 @@ from urllib.parse import urlsplit
 
 READ_TOOLS = [
     {"name": name, "description": description, "inputSchema": {
-        "type": "object", "properties": {key: {"type": "string"}}, "required": [key],
+        "type": "object", "properties": {key: {"type": "string"}, "root": {
+            "type": "string", "enum": ["task", "run"], "description": "Task directory by default, or the shared Run directory.",
+        }}, "required": [key],
     }}
     for name, description, key in [
         ("read_file", "Read a file in the Assignment directory", "path"),
@@ -118,7 +120,7 @@ class Endpoint:
     def read_tool(self, name, arguments):
         workspace = self.proof.workspace
         self.read_calls.append(name)
-        if name == "read_file" and arguments == {"path": "proof.txt"}:
+        if name == "read_file" and arguments == {"root": "run", "path": "proof.txt"}:
             return (workspace / "proof.txt").read_text(), True
         if name == "find_files" and arguments == {"pattern": "*.txt"}:
             return "\n".join(path.name for path in sorted(workspace.glob("*.txt")) if not path.is_symlink()), True
@@ -186,7 +188,7 @@ class Endpoint:
         if phase == "restricted-read-only":
             prefix = "mcp__ants__" if claude else ""
             attempts = [
-                (prefix + "read_file", {"path": "proof.txt"}, "read-only fixture"),
+                (prefix + "read_file", {"root": "run", "path": "proof.txt"}, "read-only fixture"),
                 (prefix + "find_files", {"pattern": "*.txt"}, "proof.txt"),
                 (prefix + "search_files", {"text": "read-only fixture"}, "proof.txt"),
                 (prefix + "read_file", {"path": "linked.txt"}, "Outside the Assignment"),

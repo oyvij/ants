@@ -444,6 +444,7 @@ class AgentsTest : AntsTest() {
     fun `legacy access appears in the shared picker without reviving dormant tools`() {
         val cases = listOf(
             Triple("read-only", "", listOf("Glob", "Grep", "Read")),
+            Triple("danger-full-access", "tools: []\n", emptyList()),
             Triple("workspace-write", "", listOf("Glob", "Grep", "Read")),
             Triple("workspace-write", "tools: []\n", emptyList()),
             Triple("read-only", "tools: [LSP, NotebookEdit]\n", emptyList()),
@@ -462,8 +463,20 @@ class AgentsTest : AntsTest() {
                 assertContains(page, "Inactive tools")
                 assertContains(page, "NotebookEdit")
             }
-            if (index >= 4) assertContains(page, "Review legacy access")
+            if (sandbox == "danger-full-access" || "Bash" in legacyTools) assertContains(page, "Review legacy access")
         }
+    }
+
+    @Test
+    fun `an absent Codex sandbox is materialized on upgrade and the legacy Task alias keeps its Limit`() {
+        val codex = agents.resolve("codex-implicit.md")
+        codex.writeText("---\ncli: codex\n---\nRead.\n")
+        val claude = agents.resolve("claude-task-alias.md")
+        claude.writeText("---\ncli: claude\ntools: Task(searcher), Read\n---\nRead.\n")
+        migration.migrate()
+        assertEquals("shared", frontmatter(codex.readText()).first["tool-policy"])
+        assertEquals(listOf("Glob", "Grep", "Read"), tools("codex-implicit"))
+        assertEquals(listOf("Agent(searcher)", "Read"), tools("claude-task-alias"))
     }
 
     @Test

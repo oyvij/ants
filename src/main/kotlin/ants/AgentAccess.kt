@@ -6,22 +6,42 @@ internal const val SHARED_TOOL_POLICY = "tool-policy"
 internal const val LEGACY_TOOL_ACCESS = "legacy-tool-access"
 internal const val INACTIVE_TOOLS = "inactive-tools"
 
+/** Preserved sandbox and dormant rules, with any required review recorded separately from active tools. */
+class LegacyToolAccess(val sandbox: String, val tools: List<String>?, val reviewRequired: Boolean) {
+    fun confirmed() = LegacyToolAccess(sandbox, tools, false)
+
+    internal fun metadata() = buildMap {
+        put("sandbox", sandbox)
+        tools?.let { put("tools", it) }
+        if (reviewRequired) put("review-required", true)
+    }
+
+    internal companion object {
+        fun from(value: Any?): LegacyToolAccess? {
+            val metadata = value as? Map<*, *> ?: return null
+            val sandbox = metadata["sandbox"] as? String ?: return null
+            val tools = AgentAccess.rulesFrom(metadata["tools"]).takeIf { "tools" in metadata }
+            return LegacyToolAccess(sandbox, tools, metadata["review-required"] == true)
+        }
+    }
+}
+
 /** The interpretation is shared by local files, external Agents, imports and Drafts. */
 internal class AgentAccess(agent: Agent) {
     private val shared = agent.meta[SHARED_TOOL_POLICY] == "shared"
-    private val saved = agent.meta[LEGACY_TOOL_ACCESS] as? Map<*, *>
+    private val saved = LegacyToolAccess.from(agent.meta[LEGACY_TOOL_ACCESS])
     private val legacyCodex = agent.cli == "codex" && !shared
     private val legacyReadOnly = !shared && agent.sandbox == "read-only" && "sandbox" in agent.meta
     private val legacy = legacyCodex || legacyReadOnly
     private val original = agent.tools ?: emptyList<String>().takeIf { "tools" in agent.meta }
     private val configured = original ?: AgentLauncher.DEFAULT_TOOLS
-    private val storedRules = configured.filter(::supported)
-    val reviewRequired = saved?.get("review-required") == true || legacy && (
+    private val storedRules = configured.map(::sharedRule).filter(::supported)
+    val reviewRequired = saved?.reviewRequired == true || legacy && (
         legacyCodex && agent.sandbox !in listOf("workspace-write", "read-only") ||
             original != null && storedRules.any { it !in READ_TOOLS }
         )
     val selected = when {
-        shared -> original.orEmpty().filter(::supported)
+        shared -> original.orEmpty().map(::sharedRule).filter(::supported)
         reviewRequired -> emptyList()
         legacy -> if (original == null) READ_TOOLS else storedRules
         else -> storedRules
@@ -29,31 +49,33 @@ internal class AgentAccess(agent: Agent) {
     val active = if (reviewRequired) emptyList() else selected
     val inactive = (rulesFrom(agent.meta[INACTIVE_TOOLS]) + if (legacy) original.orEmpty().filterNot(::supported)
         else configured.filterNot(::supported)).distinct()
-    val history = saved ?: if (legacy) buildMap {
-        put("sandbox", agent.sandbox)
-        original?.let { put("tools", it) }
-        if (reviewRequired) put("review-required", true)
-    } else null
-    // The pre-parity exec path remains for existing, implicit Codex Skill definitions.
+    val history = saved ?: LegacyToolAccess(agent.sandbox, original, reviewRequired).takeIf { legacy }
+    // The staged exec route remains for existing implicit Codex Skill Tasks.
     val isolated = shared && agent.cli == "codex" || legacyReadOnly ||
         legacyCodex && ("sandbox" in agent.meta || original != null) || agent.cli == "claude" && saved != null
+    val needsMigration = !shared && legacy
 
     companion object {
         val READ_TOOLS = listOf("Glob", "Grep", "Read")
 
-        fun supported(rule: String) = rule.substringBefore('(').trim() in AgentForm.TOOLS
+        fun sharedRule(rule: String): String {
+            val tool = rule.substringBefore('(').trim()
+            return if (tool == "Task") "Agent" + rule.removePrefix(rule.substringBefore('(')) else rule
+        }
+
+        fun supported(rule: String) = sharedRule(rule).substringBefore('(').trim() in AgentForm.TOOLS
         fun rulesFrom(value: Any?) = if (value is List<*>) value.filterIsInstance<String>() else rules(value?.toString().orEmpty())
     }
 }
 
-/** Materialize explicit legacy access and retired rules. Implicit Codex Skill definitions stay on their staged path. */
+/** Materialize legacy access and retired rules in a portable Agent file. */
 internal fun withSharedAgentTools(text: String): String {
     val agent = Agent(Path.of("agent.md"), text)
     if (Agent.sandboxError(agent.cli, agent.sandbox) != null) return text
     val access = AgentAccess(agent)
-    val legacy = SHARED_TOOL_POLICY !in agent.meta && access.isolated
-    val retired = agent.tools.orEmpty().any { !AgentAccess.supported(it) }
-    if (!legacy && !retired) return text
+    val legacy = access.needsMigration
+    val changedRules = agent.tools.orEmpty().any { !AgentAccess.supported(it) || AgentAccess.sharedRule(it) != it }
+    if (!legacy && !changedRules) return text
     val (meta, body) = frontmatter(text)
     val next = LinkedHashMap(meta)
     next["tools"] = access.selected.joinToString(", ")
@@ -61,7 +83,7 @@ internal fun withSharedAgentTools(text: String): String {
     if (legacy) {
         next.remove("sandbox")
         next[SHARED_TOOL_POLICY] = "shared"
-        access.history?.let { next[LEGACY_TOOL_ACCESS] = it }
+        access.history?.let { next[LEGACY_TOOL_ACCESS] = it.metadata() }
     }
     return "---\n" + yaml.dump(next) + "---\n" + body
 }

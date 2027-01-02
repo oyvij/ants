@@ -215,15 +215,13 @@ class Catalogue(@Value("\${ants.home}") private val home: Path, private val sett
     fun tools(agent: Agent): List<String> {
         val access = AgentAccess(agent)
         return if (access.reviewRequired) emptyList()
-        else (access.active + yours.tools(agent).filter(AgentAccess::supported)).distinct()
+        else (access.active + yours.tools(agent).filter(AgentAccess::supported).map(AgentAccess::sharedRule)).distinct()
     }
-
-    fun subagentTools(agent: Agent): List<String>? = tools(agent)
 
     fun description(agent: Agent): String {
         val access = AgentAccess(agent)
         if (access.reviewRequired) return agent.description
-        val added = yours.tools(agent).filter { AgentAccess.supported(it) && it !in access.active }
+        val added = yours.tools(agent).filter(AgentAccess::supported).map(AgentAccess::sharedRule).filterNot { it in access.active }
         return if (added.isEmpty()) agent.description else "${agent.description} Plus your tools: ${added.joinToString(", ")}.".trim()
     }
 

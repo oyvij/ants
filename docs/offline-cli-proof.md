@@ -56,7 +56,8 @@ retain their contents, and the attempted creation leaves no file. The Ants Assig
 also tests the production relay on each adapter, including parent paths and protected files.
 
 The controlled Assignment route grants Ants' read, name search and content search tools
-within its Task directory. A selected tool or Limit outside this slice produces a Task
-notification. Ants retains dormant rules and former sandbox settings for review. Legacy
-Codex Skill definitions with implicit access still use the existing route while its
-replacement is staged.
+within its Task directory. A parallel instance can select the shared Run directory as
+its root. A selected tool or Limit outside this slice produces a Task notification. Ants
+retains dormant rules and former sandbox settings for review and converts implicit access
+at startup or import. The staged exec route can still serve unconverted implicit Codex
+Skill definitions.

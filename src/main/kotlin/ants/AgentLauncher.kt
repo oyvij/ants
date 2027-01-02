@@ -555,7 +555,7 @@ class AgentLauncher(
         val access = AgentAccess(agent)
         if (access.reviewRequired) throw Failed("Review legacy access on the Agent ${agent.name} and publish its tool permissions before starting this Task.")
         val restricted = restricted(task, agent)
-        val agentTools = (catalogue.tools(agent) + granted(task).filter(AgentAccess::supported)).distinct()
+        val agentTools = (catalogue.tools(agent) + granted(task).filter(AgentAccess::supported).map(AgentAccess::sharedRule)).distinct()
         if (restricted) {
             val unsupported = listOfNotNull(
                 "a missing Assignment".takeIf { task.extensionProperties[ASSIGNMENT].isNullOrBlank() },
@@ -576,9 +576,8 @@ class AgentLauncher(
         val source = scopes.of(run)
         val vault = vault(task, source)
         val reads = if (restricted && agentTools.isNotEmpty())
-            ReadOnlyTools(cwd, agentTools,
-                listOfNotNull(store.file, store.keyFile, settings.file, answerHistory(task), home.resolve("scripts"), home.resolve("drafts/scripts")) +
-                    settings.vaults().values.map(Settings::expand))
+            ReadOnlyTools(cwd, workspace, agentTools, protectedFiles + protectedFolders +
+                listOfNotNull(answerHistory(task)) + settings.vaults().values.map(Settings::expand))
         else null
         // At normal, a Run's hand-off line and flags stay as they were.
         val verbosity = source.verbosity.takeIf { it != Verbosity.NORMAL }
@@ -593,7 +592,8 @@ class AgentLauncher(
         val prompt = if (!handedOff) instruction.orEmpty()
         else handOff(agent.cli, task, skill, used, cwd, vault, source.sourceMap(settings), repos, verbosity) +
             (when {
-                reads != null -> "\n\nThis Assignment may read or search files with its Ants tools. File changes and commands are unavailable."
+                reads != null -> "\n\nThis Assignment may read or search files with its Ants tools. File changes and commands are unavailable." +
+                    if (cwd == workspace) "" else " Select the run root to read the shared Run files."
                 restricted -> "\n\nThis Assignment uses the supplied text and inputs. Local tools and file access are unavailable."
                 else -> ""
             }) +
@@ -705,9 +705,16 @@ class AgentLauncher(
         }
     }
 
-    private fun restricted(task: LockedExternalTask, agent: Agent) =
-        task.extensionProperties[RESTRICTED_ASSIGNMENT] == "true" || AgentAccess(agent).isolated ||
-            agent.cli == "codex" && !task.extensionProperties[ASSIGNMENT].isNullOrBlank() && task.extensionProperties[SKILLS].isNullOrBlank()
+    private fun restricted(task: LockedExternalTask, agent: Agent): Boolean {
+        val properties = task.extensionProperties
+        if (properties[RESTRICTED_ASSIGNMENT] == "true" || AgentAccess(agent).isolated) return true
+        val job = Job(properties::get)
+        if (job.assignment == null || !(job.listed?.isEmpty() ?: agent.skills.isEmpty())) return false
+        if (agent.cli == "codex") return true
+        val tools = catalogue.tools(agent)
+        return tools.isNotEmpty() && tools.all { it in AgentAccess.READ_TOOLS } &&
+            agent.scripts.isEmpty() && properties[SCRIPTS].isNullOrBlank()
+    }
 
     private data class SavedSession(
         val id: String, val run: String?, val instance: String?, val process: String?,
@@ -982,6 +989,9 @@ class AgentLauncher(
         }
     }
 
+    private val protectedFiles get() = listOf(store.file, store.keyFile, settings.file)
+    private val protectedFolders get() = listOf(home.resolve("scripts"), home.resolve("drafts/scripts"))
+
     private fun flags(agent: Agent, agentTools: List<String>, level: Level, cwd: Path, schema: Map<*, *>, skills: List<Skill>, skillsFolder: Path?, session: String, resume: Boolean, mcp: String, antsTools: List<String>, workspace: Path, denied: List<String>, restricted: Boolean): List<String> {
         val tools = agentTools.filter { it.substringBefore('(') !in OWN_TOOLS }.map { anchored(it, cwd) }
         val skill = listOf("Skill").takeIf { skillsFolder != null } // with no Skills allowed, no Skill tool
@@ -990,7 +1000,7 @@ class AgentLauncher(
         // the deny rule `Bash(git *--output*)` refuses it (git takes no abbreviation of `--output`)
         val gitOutput = if (tools.any { it.startsWith("Bash(git ") }) listOf("Bash(git *--output*)") else emptyList()
         val protectedCommandRules = settings.protectedCommands().keys.flatMap { listOf("Bash($it)", "Bash($it *)") }
-        val disallowed = types + gitOutput + protectedCommandRules + denied + (listOf(store.file, store.keyFile, settings.file).map(Path::toAbsolutePath).map(Path::toString) + listOf("scripts", "drafts/scripts").map { "${home.resolve(it).toAbsolutePath()}/**" }).flatMap { listOf("Read(/$it)", "Edit(/$it)") }
+        val disallowed = types + gitOutput + protectedCommandRules + denied + (protectedFiles.map { it.toAbsolutePath().toString() } + protectedFolders.map { "${it.toAbsolutePath()}/**" }).flatMap { listOf("Read(/$it)", "Edit(/$it)") }
         return STREAM_JSON + listOf(
             "--json-schema", json.writeValueAsString(schema),
             if (resume) "--resume" else "--session-id", session,
@@ -1042,7 +1052,7 @@ class AgentLauncher(
             agent.name to listOfNotNull(
                 "description" to catalogue.description(agent),
                 "prompt" to agent.instructions,
-                catalogue.subagentTools(agent)?.let { rules -> "tools" to rules.filter { it.substringBefore('(') !in OWN_TOOLS } },
+                "tools" to catalogue.tools(agent).filter { it.substringBefore('(') !in OWN_TOOLS },
                 agent.model?.let { "model" to it },
             ).toMap()
         }

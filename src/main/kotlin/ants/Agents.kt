@@ -111,7 +111,7 @@ class Agents(
         if (agent.cli !in AgentForm.CLIS) return list(model, "$filename runs cli ${agent.cli}, and Ants runs only ${AgentForm.CLIS.joinToString(" or ")}.")
         Agent.sandboxError(agent.cli, agent.sandbox)?.let { return list(model, "$filename: $it") }
         val form = AgentForm.of(agent)
-        val recognized = form.kept.filterKeys { it in setOf(MODEL_PAIRS, LEVEL_LADDER, LEGACY_TOOL_ACCESS) }
+        val recognized = form.kept.filterKeys { it in setOf(MODEL_PAIRS, LEVEL_LADDER) }
         val published = save(model, form.copy(kept = recognized, id = null), null)
         if (published !is PublishOutcome.Published) return list(model, "$filename: ${model.getAttribute("error")}")
         (form.kept.keys - recognized.keys).takeIf { it.isNotEmpty() }?.let { Shell.toast(request, Toast("Imported ${form.name}", "Dropped the keys Ants doesn't use: ${it.joinToString(", ")}.", Toast.Kind.INFO)) }
@@ -179,7 +179,7 @@ class Agents(
         val item = editable(item(name))
         val fields = joined(params)
         val form = pageForm(item, fields)
-        val chosen = if ("review-access" in fields) form.confirmAccess() else form
+        val chosen = if ("review-access" in fields) form.copy(legacyAccess = form.legacyAccess?.confirmed()) else form
         val id = idOf(item)
         return items.publish(item, id, form.name, published(form, id).text()) { save(model.addAttribute("use", "use" in fields), chosen, item(name), id) }.view
     }
@@ -191,12 +191,7 @@ class Agents(
         if (providerLocked(item) && posted.cli != current.cli) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Changing an existing Agent's AI provider is unavailable.")
         }
-        return posted.copy(kept = current.kept, inactiveTools = current.inactiveTools).withCurrentPairs(current)
-    }
-
-    private fun AgentForm.confirmAccess(): AgentForm {
-        val history = kept[LEGACY_TOOL_ACCESS] as? Map<*, *> ?: return this
-        return copy(kept = kept + (LEGACY_TOOL_ACCESS to (history - "review-required")))
+        return posted.copy(kept = current.kept, inactiveTools = current.inactiveTools, legacyAccess = current.legacyAccess).withCurrentPairs(current)
     }
 
     private fun AgentForm.withCurrentPairs(current: AgentForm): AgentForm {
@@ -380,8 +375,8 @@ class Agents(
         val written = AgentForm.of(parsed, name = parsed.meta["name"]?.toString().orEmpty())
         val current = agent?.let { AgentForm.of(it) }
         val form = if (current == null) written else {
-            val history = current.kept.filterKeys { it == LEGACY_TOOL_ACCESS }
-            val withAccess = written.copy(kept = written.kept + history, inactiveTools = (current.inactiveTools + written.inactiveTools).distinct())
+            val withAccess = written.copy(legacyAccess = current.legacyAccess ?: written.legacyAccess,
+                inactiveTools = (current.inactiveTools + written.inactiveTools).distinct())
             if (MODEL_PAIRS in written.kept) withAccess else withAccess.withCurrentPairs(current)
         }
         return redirected("error") { save(it, form, agent?.let(items::publishedOnly)) }
@@ -470,16 +465,12 @@ data class AgentForm(
     val id: String? = null,
     val scripts: String = "",
     val level: String = "",
+    val legacyAccess: LegacyToolAccess? = null,
 ) {
     val scriptList get() = rules(scripts)
 
     /** Each rule of [tool]'s **Limit…**, as the page lists them. */
     fun limits(tool: String) = rules(tools[tool].orEmpty())
-
-    private val legacyAccess get() = kept[LEGACY_TOOL_ACCESS] as? Map<*, *>
-    val accessReview get() = legacyAccess?.get("review-required") == true
-    val legacySandbox get() = legacyAccess?.get("sandbox") as? String
-    val legacyRules get() = AgentAccess.rulesFrom(legacyAccess?.get("tools"))
 
     val toolRules get() = TOOLS.filter { it in tools }.flatMap { tool -> rules(tools.getValue(tool)).map { "$tool($it)" }.ifEmpty { listOf(tool) } }
 
@@ -501,7 +492,8 @@ data class AgentForm(
         if (skills.isNotBlank()) meta["skills"] = words(skills).joinToString(", ")
         if (scriptList.isNotEmpty()) meta["scripts"] = scriptList.joinToString(", ")
         meta["tools"] = toolRules.joinToString(", ")
-        if (cli == "codex" || LEGACY_TOOL_ACCESS in kept) meta[SHARED_TOOL_POLICY] = "shared"
+        if (cli == "codex" || legacyAccess != null) meta[SHARED_TOOL_POLICY] = "shared"
+        legacyAccess?.let { meta[LEGACY_TOOL_ACCESS] = it.metadata() }
         if (inactiveTools.isNotEmpty()) meta[INACTIVE_TOOLS] = inactiveTools
         if (model.isNotEmpty()) meta["model"] = model
         level.toIntOrNull()?.let { meta["level"] = it }
@@ -556,7 +548,7 @@ data class AgentForm(
             fun tool(rule: String) = rule.substringBefore('(').trim()
             return AgentForm(
                 name = "", description = "", cli = "claude", skills = "",
-                tools = rules.filter { tool(it) in TOOLS }.groupBy(::tool) { it.substringAfter('(', "").removeSuffix(")") }
+                tools = rules.map(AgentAccess::sharedRule).filter { tool(it) in TOOLS }.groupBy(::tool) { it.substringAfter('(', "").removeSuffix(")") }
                     .mapValues { (_, limits) -> limits.filter(String::isNotEmpty).joinToString(", ") },
                 inactiveTools = rules.filterNot(AgentAccess::supported),
                 model = "", subagent = false, instructions = "",
@@ -574,7 +566,8 @@ data class AgentForm(
                 model = agent.model.orEmpty(),
                 subagent = agent.subagent,
                 instructions = agent.instructions,
-                kept = agent.meta.filterKeys { it !in KEYS } + access.history?.let { mapOf(LEGACY_TOOL_ACCESS to it) }.orEmpty(),
+                kept = agent.meta.filterKeys { it !in KEYS },
+                legacyAccess = access.history,
                 id = agent.id,
                 scripts = agent.scripts.joinToString(", "),
                 level = if (MODEL_PAIRS in agent.meta) agent.level?.let(agent.ladder::clamp)?.toString().orEmpty()

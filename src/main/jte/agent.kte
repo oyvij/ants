@@ -19,6 +19,7 @@
 @param shell: ants.Shell
 !{val skillIcon = """<svg class="i" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>"""}
 !{val claude = form.cli == "claude"}
+!{val legacyAccess = form.legacyAccess}
 !{val deprecated = models.deprecated(form.model)}
 !{val other = claude && form.model.isNotEmpty() && models.unlisted(form.model)}
 !{val claudeDefault = "default · ${ants.Level.CLAUDE.option(ants.Level.CLAUDE.start)}, or the pinned model's"}
@@ -203,11 +204,11 @@
 @else
         <div class="help">Choose the tools this Agent may use. An Assignment pauses if Ants cannot enforce a selected tool or Limit for its AI provider.</div>
 @endif
-@if(form.accessReview)
+@if(legacyAccess?.reviewRequired == true)
         <p class="warn">Review legacy access. An Assignment cannot start until you confirm the permissions selected here.</p>
-        <div class="help">Saved sandbox <code>${form.legacySandbox}</code>.</div>
-@if(form.legacyRules.isNotEmpty())
-        <div class="help">Saved tool rules <code>${form.legacyRules.joinToString(", ")}</code>.</div>
+        <div class="help">Saved sandbox <code>${legacyAccess.sandbox}</code>.</div>
+@if(!legacyAccess.tools.isNullOrEmpty())
+        <div class="help">Saved tool rules <code>${legacyAccess.tools.joinToString(", ")}</code>.</div>
 @endif
 @if(!readOnly)
         <label class="tick"><input type="checkbox" name="review-access"> Use the tool permissions selected here</label>
