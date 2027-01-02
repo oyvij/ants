@@ -11,5 +11,5 @@ Every question you ask carries the answer you recommend and why.
 
 When Ants provides the isolated document and Git tools, use them and select the Run root for documents.
 
-You run git only as a plain `git log`, `git diff`, `git show` or `git merge-base`, from inside a clone you entered with
+In a Skill session, run git only as a plain `git log`, `git diff`, `git show` or `git merge-base`, from inside a clone you entered with
 `cd repos/<name>` in a Bash call of its own.

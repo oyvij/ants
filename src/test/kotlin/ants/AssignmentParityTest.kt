@@ -32,6 +32,9 @@ class AssignmentParityTest : AntsTest() {
     @Autowired
     lateinit var catalogue: Catalogue
 
+    @Autowired
+    lateinit var cloneRepos: CloneRepos
+
     @Test
     fun `a migrated Claude Agent launches its original model and effort through an Assignment`() =
         migratedAssignment("claude", "claude-sonnet-5-5", "medium")
@@ -271,18 +274,11 @@ class AssignmentParityTest : AntsTest() {
             return
         }
         val repo = workspace(run).resolve("repos/Client Portal").createDirectories()
-        fun git(vararg args: String): String {
-            val process = ProcessBuilder(listOf("git", "-C", repo.toString()) + args)
-                .redirectErrorStream(true).start()
-            val text = process.inputReader().use { it.readText() }.trim()
-            assertEquals(0, process.waitFor(), text)
-            return text
-        }
-        git("init", "-q")
+        cloneRepos.git(repo, "init", "-q")
         val file = repo.resolve("code.txt").also { it.writeText("First version\n") }
-        git("add", "code.txt")
-        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Initial source")
-        val head = git("rev-parse", "HEAD")
+        cloneRepos.git(repo, "add", "code.txt")
+        cloneRepos.git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Initial source")
+        val head = cloneRepos.git(repo, "rev-parse", "HEAD")
         file.writeText("Second version\n")
         Files.createSymbolicLink(repo.resolveSibling("linked"), repo)
         val cases = listOf(
@@ -333,22 +329,22 @@ class AssignmentParityTest : AntsTest() {
         val run = start("assignment-parity", "instance Git Limits")
         val workspace = workspace(run)
         val repo = workspace.resolve("repos/sample").createDirectories()
-        fun git(vararg args: String) {
-            val process = ProcessBuilder(listOf("git", "-C", repo.toString()) + args).redirectErrorStream(true).start()
-            val text = process.inputReader().use { it.readText() }
-            assertEquals(0, process.waitFor(), text)
-        }
-        git("init", "-q", "-b", "work")
-        git("config", "ants.workBranch", "work")
-        git("config", "user.name", "Fixture")
-        git("config", "user.email", "fixture@example.test")
-        git("commit", "--allow-empty", "-qm", "Worktree history")
+        cloneRepos.git(repo, "init", "-q", "-b", "work")
+        cloneRepos.git(repo, "config", "ants.workBranch", "work")
+        cloneRepos.git(repo, "config", "user.name", "Fixture")
+        cloneRepos.git(repo, "config", "user.email", "fixture@example.test")
+        cloneRepos.git(repo, "commit", "--allow-empty", "-qm", "Worktree history")
+        cloneRepos.git(repo, "checkout", "-qb", "work--private-peer")
+        cloneRepos.git(repo, "commit", "--allow-empty", "-qm", "Sibling private history")
+        cloneRepos.git(repo, "checkout", "-q", "work")
         val plan = AssignmentKey(run, "plan")
         val instance = AssignmentKey(run, "measure", "measure-1")
         cli.session(plan, cli.result("""{"items":["a","b"]}"""))
         cli.session(instance, listOf(
             """call worktree inspect_git {"repository":"sample","args":["log","-1"]}""",
             """call sibling inspect_git {"repository":"../../measure-2/repos/sample","args":["log","-1"]}""",
+            """call all-refs inspect_git {"repository":"sample","args":["log","--all"]}""",
+            """call sibling-ref inspect_git {"repository":"sample","args":["show","work--private-peer"]}""",
             """call scoped create_file {"root":"run","path":"scout/history.md","content":"Worktree history"}""",
             """call wrong-root create_file {"path":"scout/blocked.md","content":"Wrong root"}""",
             "wait checked-worktree",
@@ -360,7 +356,10 @@ class AssignmentParityTest : AntsTest() {
             val (success, history) = toolReply(cli, instance, "worktree", "inspect_git", emptyMap())
             assertTrue(success, history)
             assertContains(history, "Worktree history")
-            assertFalse(toolReply(cli, instance, "sibling", "inspect_git", emptyMap()).first)
+            assertFalse("Sibling private history" in history)
+            for (denied in listOf("sibling", "all-refs", "sibling-ref")) {
+                assertFalse(toolReply(cli, instance, denied, "inspect_git", emptyMap()).first)
+            }
             assertTrue(toolReply(cli, instance, "scoped", "create_file", emptyMap()).first)
             assertFalse(toolReply(cli, instance, "wrong-root", "create_file", emptyMap()).first)
             assertEquals("Worktree history", workspace.resolve("scout/history.md").readText())
@@ -397,6 +396,20 @@ class AssignmentParityTest : AntsTest() {
                         assertTrue(edited.first, edited.second)
                         assertEquals("Revised document", workspace.resolve(path).readText())
                     }
+                }
+                val repo = workspace.resolve("repos/sample").createDirectories()
+                cloneRepos.git(repo, "init", "-q")
+                cloneRepos.git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-qm", "Lead checkout")
+                val inspections = listOf(
+                    Triple("read_file", mapOf("path" to "scout/nested/note.md"), "Revised document"),
+                    Triple("find_files", mapOf("pattern" to "note.md"), "scout/nested/note.md"),
+                    Triple("search_files", mapOf("text" to "Revised document"), "scout/nested/note.md"),
+                    Triple("inspect_git", mapOf("repository" to "sample", "args" to listOf("log", "-1")), "Lead checkout"),
+                )
+                for ((tool, args, expected) in inspections) {
+                    val (success, result) = toolReply(cli, plan, tool, tool, args)
+                    assertTrue(success, result)
+                    assertContains(result, expected)
                 }
                 assertFalse(toolReply(cli, plan, "denied", "create_file", mapOf("path" to "settings.yaml", "content" to "Denied")).first)
                 assertFalse(Files.exists(workspace.resolve("settings.yaml")))

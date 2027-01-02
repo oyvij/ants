@@ -21,6 +21,7 @@ internal class ScopedGitTools(
 ) : McpTools {
     private val taskRoot = cwd.toAbsolutePath().normalize()
     private val runRoot = workspace.toAbsolutePath().normalize()
+    private val inInstance = taskRoot.parent == runRoot.resolve("instances")
     private val limits = rules.mapNotNull(::limit)
     private val protected = protectedPaths.map { it.toAbsolutePath().normalize() }
     private val sandbox = executable("bwrap")
@@ -37,7 +38,8 @@ internal class ScopedGitTools(
 
     override val tools = listOf(Mcp.tool(
         "inspect_git",
-        "Run an allowed read-only git log, diff, show or merge-base on a clone in the Task directory.",
+        "Run an allowed read-only git log, diff, show or merge-base on a clone in the Task directory." +
+            if (inInstance) " Use HEAD or its ancestors to inspect an instance's own history." else "",
         mapOf(
             "repository" to "Clone name directly under repos/",
             "args" to mapOf("type" to "array", "items" to mapOf("type" to "string"), "description" to "Git subcommand followed by its arguments"),
@@ -55,6 +57,8 @@ internal class ScopedGitTools(
         val command = listOf("git") + args
         if (isProtected(command) || limits.none { it.matches(args) })
             return "This Git command is outside the Assignment's command Limits." to true
+        if (inInstance && !ownHistory(args))
+            return "Git inspection in a parallel instance is limited to its HEAD and ancestors." to true
 
         val clone = taskRoot.resolve("repos").resolve(repo)
         return try {
@@ -66,9 +70,8 @@ internal class ScopedGitTools(
                 "--ro-bind", clone.toString(), "/clone", "--chdir", "/clone",
                 "--setenv", "GIT_WORK_TREE", "/clone",
             ) + metadata + listOf(
-                "--", GIT, "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "safe.directory=/clone",
-                args.first(),
-            ) + flags + args.drop(1))
+                "--", GIT, "--no-pager", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "safe.directory=/clone",
+            ) + (if (inInstance) listOf("-c", "log.decorate=no") else emptyList()) + args.first() + flags + args.drop(1))
         } catch (_: IOException) {
             "The requested Git inspection could not run inside the clone sandbox." to true
         }
@@ -81,19 +84,27 @@ internal class ScopedGitTools(
     private fun metadataArgs(clone: Path, repo: String): List<String>? {
         val marker = clone.resolve(".git")
         if (physicalDirectory(marker)) return listOf("--setenv", "GIT_DIR", "/clone/.git")
-        if (taskRoot.parent != runRoot.resolve("instances")) return null
+        if (!inInstance) return null
         val common = runRoot.resolve("repos").resolve(repo).resolve(".git")
         if (!physicalDirectory(common)) return null
         val instance = gitPointer(marker, "gitdir: ") ?: return null
         if (instance.parent != common.resolve("worktrees") || !physicalDirectory(instance) ||
             gitPointer(instance.resolve("gitdir"), "") != marker || gitMetadata(instance.resolve("commondir")) != "../..") return null
 
-        // Mount only this worktree's administration directory and hide the rest from its Git process.
+        // Hide sibling administration directories. ownHistory also rejects ref enumeration and arbitrary object IDs
+        // because worktrees share a refs and object database.
         return listOf(
             "--ro-bind", common.toString(), "/shared-git", "--tmpfs", "/shared-git/worktrees",
             "--ro-bind", instance.toString(), "/shared-git/worktrees/current",
             "--setenv", "GIT_DIR", "/shared-git/worktrees/current", "--setenv", "GIT_COMMON_DIR", "/shared-git",
         )
+    }
+
+    private fun ownHistory(args: List<String>): Boolean {
+        val command = args.first()
+        val operands = args.drop(1)
+        if (command == "merge-base" && "--" in operands) return false
+        return operands.takeWhile { it != "--" }.all { it in INSTANCE_FLAGS || COUNT.matches(it) || INSTANCE_REVISION.matches(it) }
     }
 
     private fun gitPointer(file: Path, prefix: String): Path? {
@@ -149,6 +160,9 @@ internal class ScopedGitTools(
             "--", "--all", "--oneline", "--stat", "--no-stat", "--name-only", "--name-status", "--no-patch",
             "--patch", "-p", "--cached", "--no-color", "--decorate", "--abbrev-commit", "--is-ancestor", "--first-parent",
         )
+        private val INSTANCE_FLAGS = ARG_FLAGS - setOf("--all", "--decorate")
+        private const val ANCESTOR = "HEAD(?:[~^][0-9]{0,3})*"
+        private val INSTANCE_REVISION = Regex("$ANCESTOR(?:(?:[.]{2,3}$ANCESTOR)|(?::[A-Za-z0-9_./-]+))?")
         private val SUBCOMMANDS = setOf("log", "diff", "show", "merge-base")
 
         fun supports(rule: String) = limit(rule) != null
