@@ -27,6 +27,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class CodexTest : AntsTest() {
+    @Autowired
+    lateinit var migration: Migration
+
     private val browser by lazy { browser().also { it.login() } }
     private val codex = FakeCodex()
     private val env = listOf("PATH", "HOME", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY")
