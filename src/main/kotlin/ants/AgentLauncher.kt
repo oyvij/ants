@@ -556,13 +556,18 @@ class AgentLauncher(
         if (access.reviewRequired) throw Failed("Review legacy access on the Agent ${agent.name} and publish its tool permissions before starting this Task.")
         val restricted = restricted(task, agent)
         val agentTools = (catalogue.tools(agent) + granted(task).filter(AgentAccess::supported).map(AgentAccess::sharedRule)).distinct()
+        val scopedLead = restricted && agent.id == "a-lead" && catalogue.shipped(agent)
+        // Lead can use the scoped document and Git tools for an Assignment while its other integrations are staged.
+        val staged = if (scopedLead) listOf("Agent(knowledge-searcher)", "PostToWidget").intersect(access.active.toSet()) else emptySet()
+        val fileRules = if (restricted) agentTools.filter(ScopedFileTools::supports) else emptyList()
+        val gitRules = if (restricted) agentTools.filter(ScopedGitTools::supports) else emptyList()
         if (restricted) {
+            val otherRules = agentTools - fileRules.toSet() - gitRules.toSet() - staged
             val unsupported = listOfNotNull(
                 "a missing Assignment".takeIf { task.extensionProperties[ASSIGNMENT].isNullOrBlank() },
                 "Skills".takeIf { skill != null || used.isNotEmpty() },
                 "Scripts".takeIf { agent.scripts.isNotEmpty() || !task.extensionProperties[SCRIPTS].isNullOrBlank() },
-                "tools or Limits (${agentTools.filterNot { it in AgentAccess.READ_TOOLS }.joinToString()})"
-                    .takeIf { agentTools.any { it !in AgentAccess.READ_TOOLS } },
+                "tools or Limits (${otherRules.joinToString()})".takeIf { otherRules.isNotEmpty() },
             )
             if (unsupported.isNotEmpty()) throw Failed("Restricted Assignment cannot start with ${unsupported.joinToString()}. Review the Task and its Agent's tools.")
         }
@@ -575,10 +580,18 @@ class AgentLauncher(
         // A called Process's Task uses its top Run's Profile: [run] is the top Run.
         val source = scopes.of(run)
         val vault = vault(task, source)
-        val reads = if (restricted && agentTools.isNotEmpty())
-            ReadOnlyTools(cwd, workspace, agentTools, protectedFiles + protectedFolders +
-                listOfNotNull(answerHistory(task)) + settings.vaults().values.map(Settings::expand))
-        else null
+        val scopedTools = if (restricted && agentTools.isNotEmpty()) {
+            val protectedPaths = protectedFiles + protectedFolders + listOfNotNull(answerHistory(task)) + settings.vaults().values.map(Settings::expand)
+            val fileLimits = fileRules.map { rule ->
+                if (scopedLead && rule in access.active && rule !in AgentAccess.READ_TOOLS) rule.replaceFirst("(", "(/")
+                else rule
+            }
+            val files = fileLimits.takeIf { it.isNotEmpty() }?.let { ScopedFileTools(cwd, workspace, it, protectedPaths) }
+            val git = gitRules.takeIf { it.isNotEmpty() }?.let {
+                ScopedGitTools(cwd, workspace, it, protectedCommands::isProtected, protectedPaths, settings.path("git") ?: "git")
+            }
+            if (files != null && git != null) files + git else files ?: git
+        } else null
         // At normal, a Run's hand-off line and flags stay as they were.
         val verbosity = source.verbosity.takeIf { it != Verbosity.NORMAL }
         // The Task's result schema; Checks refuse one that isn't valid.
@@ -592,11 +605,15 @@ class AgentLauncher(
         val prompt = if (!handedOff) instruction.orEmpty()
         else handOff(agent.cli, task, skill, used, cwd, vault, source.sourceMap(settings), repos, verbosity) +
             (when {
-                reads != null -> "\n\nThis Assignment may read or search files with its Ants tools. File changes and commands are unavailable." +
+                gitRules.isNotEmpty() || fileRules.any { it !in AgentAccess.READ_TOOLS } ->
+                    "\n\nUse the available Ants tools in the Task directory. Each document or Git operation applies its own Limit." +
+                        if (cwd != workspace && fileRules.any { it in AgentAccess.READ_TOOLS }) " Read and search tools can select the shared Run root." else ""
+                scopedTools != null -> "\n\nThis Assignment may read or search files with its Ants tools. File changes and commands are unavailable." +
                     if (cwd == workspace) "" else " Select the run root to read the shared Run files."
                 restricted -> "\n\nThis Assignment uses the supplied text and inputs. Local tools and file access are unavailable."
                 else -> ""
             }) +
+            (if (scopedLead) "\n\nLead's shipped document Limits use the run root. Delegation to knowledge-searcher and Widget Posts are unavailable in this isolated Assignment." else "") +
             (profile?.let { "\n\nRun Profile instructions:\n$it" } ?: "") +
             (verbosity?.takeIf { restricted }?.let { "\n\n" + catalogue.verbosityFile.readText() } ?: "") +
             task.extensionProperties[ASSIGNMENT]?.takeIf { skill == null }?.let { "\n\n$it" }.orEmpty() + "\n\n$RANKING" +
@@ -607,7 +624,7 @@ class AgentLauncher(
         val gated = vault?.takeIf { "approval" in inputs && (inputs["approval"] as? Map<*, *>)?.get("approved") != true }
         if (restricted && referencedImages(prompt, home).isNotEmpty()) throw Failed("Restricted Assignments do not support image inputs.")
         if (restricted && agent.cli == "codex")
-            return appServerAssignment(task, instance, agent, run, cwd, transcript, started, prompt, ResultContract.strict(output), judge, level, reads)
+            return appServerAssignment(task, instance, agent, run, cwd, transcript, started, prompt, ResultContract.strict(output), judge, level, scopedTools)
         if (agent.cli == "codex") return codex(task, instance, agent, run, workspace, cwd, vault.takeIf { gated == null }, transcript, session, started, prompt, ResultContract.strict(output), judge, level)
         val shared = if (cwd == workspace) emptyList() else listOf("--add-dir", "$workspace") // what an instance's links lead to
         val places = vault?.let { listOf("--add-dir", "$it") }.orEmpty() // the Vault's path goes nowhere else (ADR 0002)
@@ -619,13 +636,13 @@ class AgentLauncher(
         val posting = WidgetTools.allowed(agentTools)
         // Every claude Agent is offered PostToWidget, so claude refuses it to one not allowed it and the user decides.
         val (token, mcp) = when {
-            reads != null -> mcpServer.open(reads)
+            scopedTools != null -> mcpServer.open(scopedTools)
             restricted -> null to """{"mcpServers":{}}"""
             else -> protectedCommands.open(workspace, tools + widgetTools.of(posting, run, task.activityId), allowed)
         }
         val process = runCatching {
             val skills = listOfNotNull(skill) + used
-            val antsTools = if (restricted) reads?.tools.orEmpty().map { Mcp.CLAUDE_PREFIX + it["name"] }
+            val antsTools = if (restricted) scopedTools?.tools.orEmpty().map { Mcp.CLAUDE_PREFIX + it["name"] }
             else listOfNotNull(RUN_TOOL.takeIf { allowed.isNotEmpty() }) + tools.tools.map { Mcp.CLAUDE_PREFIX + it["name"] } +
                 listOfNotNull(WidgetTools.LIST_RULE, WidgetTools.POST_RULE.takeIf { posting != null })
             val extras = if (restricted) emptyList() else shared + places
@@ -779,8 +796,7 @@ class AgentLauncher(
     private fun allowable(tool: String, target: String?, rule: Boolean): Boolean {
         if (rule) return false
         val commands = if (tool == "Bash") PermissionRequest.commands(target.orEmpty()) else emptyList()
-        return settings.protectedCommands().keys.map { Settings.strings(it).orEmpty() }.filter { it.isNotEmpty() }
-            .none { prefix -> commands.any { it.take(prefix.size) == prefix } }
+        return commands.none(protectedCommands::isProtected)
     }
 
     /** Reads [process]'s stderr as it comes, and returns what gives its last lines once it has ended. */

@@ -52,7 +52,7 @@ for line in sys.stdin:
                     and params.get("sandbox") == "read-only" and params.get("approvalPolicy") == "never"
                     and params.get("environments") == [])
         tools = params.get("dynamicTools", [])
-        if any(tool["type"] != "function" or tool["name"] not in {"read_file", "find_files", "search_files"} for tool in tools):
+        if any(tool["type"] != "function" or tool["name"] not in {"read_file", "find_files", "search_files", "create_file", "edit_file", "inspect_git"} for tool in tools):
             fail("Unexpected restricted tool")
         model = params["model"]
         notify("thread/started", thread={"id": thread})

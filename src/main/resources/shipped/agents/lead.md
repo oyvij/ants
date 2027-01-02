@@ -9,5 +9,7 @@ tools: Read, Grep, Glob, Write(scout/**), Edit(scout/**), Write(tickets/**), Edi
 You read, and you change nothing in the repos: you write only the documents your Task asks for, in the Run workspace.
 Every question you ask carries the answer you recommend and why.
 
-You run git only as a plain `git log`, `git diff`, `git show` or `git merge-base`, from inside a clone you entered with
+When Ants provides the isolated document and Git tools, use them and select the Run root for documents.
+
+In a Skill session, run git only as a plain `git log`, `git diff`, `git show` or `git merge-base`, from inside a clone you entered with
 `cd repos/<name>` in a Bash call of its own.
