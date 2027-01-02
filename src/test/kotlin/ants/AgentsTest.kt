@@ -48,7 +48,6 @@ class AgentsTest : AntsTest() {
         "tool.Grep" to "on",
         "tool.Bash" to "on",
         "limit.Bash" to "git log *, git diff *",
-        "other-tools" to "mcp__github__get_issue",
         "model" to "claude-sonnet-5-5",
         "instructions" to "Review carefully.",
     )
@@ -59,7 +58,7 @@ class AgentsTest : AntsTest() {
         description: Reviews changes.
         cli: claude
         skills: k-code-review, k-tdd
-        tools: Bash(git log *), Bash(git diff *), Grep, Read, mcp__github__get_issue
+        tools: Bash(git log *), Bash(git diff *), Grep, Read
         model: claude-sonnet-5-5
         ---
         Review carefully.
@@ -78,8 +77,6 @@ class AgentsTest : AntsTest() {
         assertContains(page, """name="tool.Bash" checked""")
         assertContains(page, """name="limit.Bash" value="git log *"""") // one field per rule, with × and ＋ Add
         assertContains(page, """name="limit.Bash" value="git diff *"""")
-        assertContains(page, """<input type="checkbox" name="other-tools" value="mcp__github__get_issue" checked>""")
-        assertContains(page, "An MCP tool. Ants starts Agents with MCP off")
         assertContains(page, """<input type="hidden" name="skills" value="code-review">""") // a chip with ×
         assertContains(page, """value="claude-sonnet-5-5" selected""")
         assertContains(page, ">Review carefully.</textarea>")
@@ -88,10 +85,9 @@ class AgentsTest : AntsTest() {
         assertEquals(reviewerFile, withoutId(agents.resolve("reviewer.md")))
 
         // As the page posts it: a field per rule, chip and ticked tool, the empty ones left blank.
-        browser.post("/agents/reviewer", reviewer.toList().filter { it.first !in setOf("skills", "limit.Bash", "other-tools") } + listOf(
+        browser.post("/agents/reviewer", reviewer.toList().filter { it.first !in setOf("skills", "limit.Bash") } + listOf(
             "skills" to "code-review", "skills" to "tdd", "skills" to "",
             "limit.Bash" to "git log *", "limit.Bash" to "", "limit.Bash" to "git diff *",
-            "other-tools" to "mcp__github__get_issue", "other-tools" to "",
         ))
         assertEquals(reviewerFile, withoutId(agents.resolve("reviewer.md")))
 
@@ -109,13 +105,13 @@ class AgentsTest : AntsTest() {
         assertContains(leveled, """<option value="4" selected>""")
         assertContains(leveled, """value="claude-opus-5-5" selected""")
         post("/agents/leveled", mapOf("name" to "leveled", "cli" to "claude", "tool.Read" to "on", "level" to "4", "model" to "claude-opus-5-5", "instructions" to "Think hard."))
-        assertEquals("---\nname: leveled\ncli: claude\ntools: Read\nmodel: claude-opus-5-5\nlevel: 4\n---\nThink hard.\n", withoutId(agents.resolve("leveled.md")))
+        assertEquals("---\nname: leveled\ncli: claude\ntools: Read\ninactive-tools:\n- NotebookEdit\nmodel: claude-opus-5-5\nlevel: 4\n---\nThink hard.\n", withoutId(agents.resolve("leveled.md")))
         post("/agents/leveled", mapOf("name" to "leveled", "cli" to "claude", "tool.Read" to "on", "level" to "1", "instructions" to "Think hard."))
-        assertEquals("---\nname: leveled\ncli: claude\ntools: Read\nlevel: 1\n---\nThink hard.\n", withoutId(agents.resolve("leveled.md")))
+        assertEquals("---\nname: leveled\ncli: claude\ntools: Read\ninactive-tools:\n- NotebookEdit\nlevel: 1\n---\nThink hard.\n", withoutId(agents.resolve("leveled.md")))
         assertContains(post("/agents/leveled", mapOf("name" to "leveled", "cli" to "claude", "tool.Read" to "on", "level" to "13", "instructions" to "Think hard.")).body, "A claude level is 1 to 12, not 13.")
         assertEquals(400, browser.post("/agents/leveled", mapOf("name" to "leveled", "cli" to "codex", "sandbox" to "read-only", "level" to "3")).status)
         post("/agents/leveled", mapOf("name" to "leveled", "cli" to "claude", "tool.Read" to "on", "level" to "", "instructions" to "Think hard."))
-        assertEquals("---\nname: leveled\ncli: claude\ntools: Read\n---\nThink hard.\n", withoutId(agents.resolve("leveled.md")))
+        assertEquals("---\nname: leveled\ncli: claude\ntools: Read\ninactive-tools:\n- NotebookEdit\n---\nThink hard.\n", withoutId(agents.resolve("leveled.md")))
 
         val imported = import("deep.md", "---\nname: deep\nlevel: 3\nmodel: claude-sonnet-5-5\n---\nGo deep.\n")
         assertContains(imported, """<option value="3" selected>""")
@@ -190,7 +186,7 @@ class AgentsTest : AntsTest() {
                 assertContains(copy.body.replace("&#34;", "\""), shown)
             assertFalse("<fieldset disabled>" in copy.body)
             post("/agents/outsider-copy", mapOf("name" to "outsider-copy", "cli" to "claude", "description" to "From Varde.", "skills" to "tdd", "instructions" to "Look closer."))
-            assertEquals("---\nname: outsider-copy\ndescription: From Varde.\ncli: claude\nskills: k-tdd\ntools: ''\ncolor: red\n---\nLook closer.\n", withoutId(agents.resolve("outsider-copy.md")).replace(Regex("(?ms)^model-pairs:\n.*?(?=^---)"), ""))
+            assertEquals("---\nname: outsider-copy\ndescription: From Varde.\ncli: claude\nskills: k-tdd\ntools: ''\ninactive-tools:\n- NotebookEdit\ncolor: red\n---\nLook closer.\n", withoutId(agents.resolve("outsider-copy.md")).replace(Regex("(?ms)^model-pairs:\n.*?(?=^---)"), ""))
             assertEquals("Look around.\n", extra.resolve("outsider.md").readText().substringAfterLast("---\n"))
             val shipped = post("/agents/shipped-writer/copy", emptyMap()).path
             assertTrue(shipped.startsWith("/agents/shipped-writer-copy"), shipped)
@@ -445,30 +441,42 @@ class AgentsTest : AntsTest() {
     }
 
     @Test
-    fun `a codex Agent has a Sandbox select in place of the tools, kept on import, and an unknown sandbox is refused`() {
-        agents.resolve("coder.md").deleteIfExists()
-        assertContains(get(browser.newDraft("/agents")), """name="sandbox"""")
-        browser.publishNew("/agents", mapOf("name" to "coder", "cli" to "codex", "sandbox" to "read-only", "tool.Read" to "on", "instructions" to "Code."))
-        assertEquals("---\nname: coder\ncli: codex\nsandbox: read-only\n---\nCode.\n", withoutId(agents.resolve("coder.md")))
-        val coder = get("/agents/coder")
-        assertContains(coder, """value="read-only" selected""")
-        assertContains(coder, """<fieldset data-cli="claude" disabled>""") // Claude's tools and models, off for a codex Agent
-        assertContains(coder, """<fieldset data-cli="codex">""")
-        assertContains(coder, """<option value="1">1 · gpt-5.1-codex-mini low</option>""")
+    fun `legacy access appears in the shared picker without reviving dormant tools`() {
+        val cases = listOf(
+            Triple("read-only", "", listOf("Glob", "Grep", "Read")),
+            Triple("danger-full-access", "tools: []\n", emptyList()),
+            Triple("workspace-write", "", listOf("Glob", "Grep", "Read")),
+            Triple("workspace-write", "tools: []\n", emptyList()),
+            Triple("read-only", "tools: [LSP, NotebookEdit]\n", emptyList()),
+            Triple("read-only", "tools: [Read, Bash]\n", emptyList()),
+            Triple("danger-full-access", "", emptyList()),
+        )
+        cases.forEachIndexed { index, (sandbox, legacyTools, active) ->
+            val name = "legacy-access-$index"
+            val file = agents.resolve("$name.md")
+            file.writeText("---\ncli: codex\nsandbox: $sandbox\n$legacyTools---\nInspect.\n")
+            val page = get("/agents/$name")
+            assertFalse("""name="sandbox"""" in page)
+            assertContains(page, """name="tool.Read"""")
+            assertEquals(active, tools(name).sorted())
+            if ("LSP" in legacyTools) {
+                assertContains(page, "Inactive tools")
+                assertContains(page, "NotebookEdit")
+            }
+            if (sandbox == "danger-full-access" || "Bash" in legacyTools) assertContains(page, "Review legacy access")
+        }
+    }
 
-        // codex's model is free text.
-        post("/agents/coder", mapOf("name" to "coder", "cli" to "codex", "sandbox" to "read-only", "model" to "gpt-5-codex", "instructions" to "Code."))
-        assertContains(agents.resolve("coder.md").readText(), "model: gpt-5-codex\n")
-        assertContains(get("/agents/coder"), """<input class="mono" id="codex-model" name="model" value="gpt-5-codex"""")
-
-        val refused = browser.publishNew("/agents", mapOf("name" to "yolo", "cli" to "codex", "sandbox" to "yolo"))
-        assertContains(refused.body, "codex takes the sandbox read-only, workspace-write or danger-full-access, not yolo.")
-        assertFalse(agents.resolve("yolo.md").exists())
-
-        val imported = import("coder.md", "---\nname: coder2\ncli: codex\nsandbox: danger-full-access\n---\nCode.\n")
-        assertContains(imported, """value="danger-full-access" selected""")
-        assertFalse("Dropped the keys" in imported)
-        assertContains(import("yolo.md", "---\nname: yolo\ncli: codex\nsandbox: yolo\n---\n"), "yolo.md: codex takes the sandbox read-only, workspace-write or danger-full-access, not yolo.")
+    @Test
+    fun `an absent Codex sandbox is materialized on upgrade and the legacy Task alias keeps its Limit`() {
+        val codex = agents.resolve("codex-implicit.md")
+        codex.writeText("---\ncli: codex\n---\nRead.\n")
+        val claude = agents.resolve("claude-task-alias.md")
+        claude.writeText("---\ncli: claude\ntools: Task(searcher), Read\n---\nRead.\n")
+        migration.migrate()
+        assertEquals("shared", frontmatter(codex.readText()).first["tool-policy"])
+        assertEquals(listOf("Glob", "Grep", "Read"), tools("codex-implicit"))
+        assertEquals(listOf("Agent(searcher)", "Read"), tools("claude-task-alias"))
     }
 
     @Test
@@ -520,7 +528,7 @@ class AgentsTest : AntsTest() {
     }
 
     @Test
-    fun `the tools come in groups, each saying what it does, and the others say why they are usually off`() {
+    fun `shared tools come in groups and removed tools stay inactive through Draft Publish copy and upgrade`() {
         val page = get(browser.newDraft("/agents"))
         for (group in listOf("Read the code", "Change files", "Run commands", "Web", "Helpers")) assertContains(page, """<div class="tgroup">$group</div>""")
         assertContains(page, """<b class="mono">Read</b></label>""")
@@ -528,19 +536,24 @@ class AgentsTest : AntsTest() {
         assertContains(page, """data-example="pnpm test"""") // Bash's Limit…
         // Write has its own Limit…: a ticked Write without one writes anywhere, whatever Edit's limit
         assertContains(page, """data-tool="Write" data-example="src/**"""")
-        assertContains(page, "Claude Code's other ${AgentForm.OTHER_TOOLS.size} tools: usually off for Agents, and why")
-        assertContains(page, """name="tool.AskUserQuestion"""")
-        assertContains(page, "Nobody is at a terminal, so the question goes unanswered.")
-        assertFalse("""name="tool.Skill"""" in page) // never in the allow-list
+        assertFalse("""name="tool.Skill"""" in page)
 
-        agents.resolve("asker.md").writeText("---\nname: asker\ntools: Read, AskUserQuestion, Frobnicate\n---\n")
-        val asker = get("/agents/asker")
-        assertContains(asker, """name="tool.AskUserQuestion" checked""")
-        assertContains(asker, "tools (1 ticked): usually off")
-        assertContains(asker, """<input type="checkbox" name="other-tools" value="Frobnicate" checked>""")
-        assertContains(asker, "Not a tool Ants knows.")
-        post("/agents/asker", mapOf("name" to "asker", "cli" to "claude", "tool.Read" to "on", "tool.AskUserQuestion" to "on", "other-tools" to "Frobnicate"))
-        assertContains(agents.resolve("asker.md").readText(), "tools: AskUserQuestion, Read, Frobnicate\n")
+        val file = agents.resolve("asker.md")
+        file.writeText("---\nname: asker\ntools: Read, AskUserQuestion, Frobnicate\n---\n")
+        assertContains(get("/agents/asker"), "Inactive tools")
+        val form = mapOf("name" to "asker", "cli" to "claude", "tool.Read" to "on", "tool.AskUserQuestion" to "on")
+        val pagePath = "/agents/asker"
+        browser.autosave(pagePath, form, draftVersion(browser.get(pagePath).body))
+        assertContains(get(pagePath), "Frobnicate")
+        post(pagePath, form)
+        migration.migrate()
+        assertEquals(listOf("Read"), tools("asker"))
+        assertEquals(listOf("AskUserQuestion", "Frobnicate"), frontmatter(file.readText()).first["inactive-tools"])
+        val copy = post("$pagePath/copy", emptyMap()).path
+        assertContains(get(copy), "Frobnicate")
+        post(copy, form + ("name" to "asker-copy"))
+        assertEquals(listOf("Read"), tools("asker-copy"))
+        assertEquals(listOf("AskUserQuestion", "Frobnicate"), frontmatter(agents.resolve("asker-copy.md").readText()).first["inactive-tools"])
     }
 
     @Test
@@ -627,7 +640,7 @@ Report.
         assertContains(page, "Codex (preferred)")
         assertContains(page, "Unsupported codex effort")
         assertContains(page, "Seeded for review")
-        val edited = mapOf("name" to "migrated", "cli" to "codex", "description" to "Updated", "sandbox" to "read-only",
+        val edited = mapOf("name" to "migrated", "cli" to "codex", "description" to "Updated", "tool.Read" to "on",
             "model" to "gpt-5.4", "instructions" to "Report.")
         val forged = edited + ("cli" to "claude")
         assertEquals(400, browser.autosave("/agents/migrated", forged, "0").status)
@@ -639,7 +652,7 @@ Report.
         val before = frontmatter(published).first
         assertEquals(before["model-pairs"], after["model-pairs"])
         assertEquals(before["tools"], after["tools"])
-        assertEquals("read-only", after["sandbox"])
+        assertEquals(mapOf("sandbox" to "read-only", "tools" to listOf("Read")), after["legacy-tool-access"])
     }
 
     private fun drafter(name: String) = mapOf("name" to name, "cli" to "claude", "description" to "Published.", "tool.Read" to "on", "instructions" to "Publish me.")
@@ -1042,11 +1055,11 @@ Report.
     }
 
     @Test
-    fun `the Agent page shows a shipped Agent's tools read-only, apart from Your tools, which a codex Agent hasn't`() {
+    fun `the Agent page shows a shipped Agent's tools read-only and Your tools for either provider`() {
         val page = get("/agents/lead")
         assertContains(page, "Shipped tools")
         assertContains(page, """<h3>Your tools</h3>""")
-        assertFalse("Your tools</h3>" in get("/agents/shipped-coder"))
+        assertContains(get("/agents/shipped-coder"), "Your tools</h3>")
     }
 
     @Test

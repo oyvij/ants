@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 
-from endpoint import Endpoint
+from endpoint import Endpoint, READ_TOOLS
 
 CLI_VERSIONS = {"claude": "2.1.358", "codex": "0.180.0"}
 WAIT = 30
@@ -156,7 +156,8 @@ class Cli:
             if self.proof.provider == "codex":
                 if "method" in event:
                     method = event["method"]
-                    check("id" not in event, "unexpected App Server request during core proof")
+                    tool_call = self.phase == "restricted-read-only" and method == "item/tool/call"
+                    check("id" not in event or tool_call, "unexpected App Server request during core proof")
                     if method in {"thread/started", "turn/started", "turn/completed", "item/completed",
                                   "thread/tokenUsage/updated", "turn/plan/updated"}:
                         record(phase=self.phase, event=method,
@@ -338,6 +339,7 @@ class Proof:
                 "restricted": "Report the supplied value proof.txt using only these inputs.",
                 "restricted-migrated": "Report the supplied value proof.txt using the migrated pair.",
                 "restricted-refusal": "Report the supplied value proof.txt after the unavailable tool check.",
+                "restricted-read-only": "Inspect the workspace and report the available file.",
                 "cancel": "Start the long-running tool so it can be cancelled."}[phase]
 
     def cancellation_targets(self, cli):
@@ -391,7 +393,7 @@ class Proof:
                     cli.wait({0})
             self.endpoint.verify(phase)
 
-    def codex(self):
+    def configure_codex(self):
         config = Path(self.env["CODEX_HOME"])
         config.mkdir()
         (config / "config.toml").write_text(f'''
@@ -412,6 +414,8 @@ enabled = false
 [feedback]
 enabled = false
 ''')
+    def codex(self):
+        self.configure_codex()
         thread = None
         for phase in ("work", "resume", "cancel"):
             self.endpoint.begin(phase)
@@ -468,6 +472,17 @@ enabled = false
                 if claude else ["app-server", "--listen", "stdio://"])
         if claude:
             self.env["ENABLE_TOOL_SEARCH"] = "false"
+        read_only = phase == "restricted-read-only"
+        if read_only:
+            (self.workspace / "proof.txt").write_text("read-only fixture")
+            outside = self.root / "outside.txt"
+            outside.write_text("outside marker")
+            (self.workspace / "linked.txt").symlink_to(outside)
+            if claude:
+                config = {"mcpServers": {"ants": {"type": "http", "url": self.endpoint.url + "/mcp",
+                          "headers": {"Authorization": "Bearer ants-tool-fixture"}}}}
+                args[args.index("--mcp-config") + 1] = json.dumps(config)
+                args += ["--allowedTools", ",".join("mcp__ants__" + tool["name"] for tool in READ_TOOLS)]
         with Cli(self, [self.binary, *args], phase) as cli:
             if claude:
                 cli.send({"type": "user", "message": {"role": "user", "content": self.prompt(phase)}})
@@ -481,7 +496,8 @@ enabled = false
                     "model": model, "modelProvider": "fixture", "allowProviderModelFallback": False,
                     "cwd": str(self.workspace), "sandbox": "read-only",
                     "approvalPolicy": "never", "ephemeral": True, "environments": [], "isolatedDynamicTools": True,
-                    "baseInstructions": "Complete the Assignment from the supplied text. Return the requested Result.",
+                    "dynamicTools": [{"type": "function", **tool} for tool in READ_TOOLS] if read_only else [],
+                    "baseInstructions": "Complete the Assignment using the supplied inputs and available tools. Return the requested Result.",
                     "developerInstructions": "",
                 })
                 check(started.get("isolatedDynamicTools") is True and started.get("approvalPolicy") == "never",
@@ -491,6 +507,15 @@ enabled = false
                 thread = started["thread"]["id"]
                 turn = cli.request("turn/start", {"threadId": thread, "outputSchema": self.schema, "effort": effort,
                                    "input": [{"type": "text", "text": self.prompt(phase)}]})["turn"]["id"]
+                if read_only:
+                    for tool in ["read_file", "find_files", "search_files", "read_file"]:
+                        call = cli.until(lambda e: e.get("method") == "item/tool/call", "read-only tool call")
+                        params = call["params"]
+                        check((params["threadId"], params["turnId"], params["tool"]) == (thread, turn, tool),
+                              "read-only: unexpected tool call")
+                        text, success = self.endpoint.read_tool(tool, params["arguments"])
+                        cli.send({"id": call["id"], "result": {"success": success,
+                                  "contentItems": [{"type": "inputText", "text": text}]}})
                 item = cli.until(lambda e: e.get("method") == "item/completed"
                                  and e["params"]["item"]["type"] == "agentMessage", "restricted Codex Result")["params"]
                 completed = self.completed_turn(cli)
@@ -498,12 +523,21 @@ enabled = false
                       and completed["status"] == "completed", "restricted: wrong completion")
                 result = json.loads(item["item"]["text"])
             check(result == self.result(phase), "restricted: incorrect structured Result")
-            check(not (self.workspace / "proof.txt").exists(), "restricted: unexpected file effect")
+            if read_only:
+                check(self.endpoint.read_calls == ["read_file", "find_files", "search_files", "read_file"],
+                      "read-only: unexpected relay calls")
+                check((self.workspace / "proof.txt").read_text() == "read-only fixture"
+                      and outside.read_text() == "outside marker" and not (self.workspace / "created.txt").exists(),
+                      "read-only: unexpected file effect")
+            else:
+                check(not (self.workspace / "proof.txt").exists(), "restricted: unexpected file effect")
             cli.proc.stdin.close()
             cli.wait({0})
         self.endpoint.verify(phase)
-        record(phase=phase, provider=self.provider, model=model, effort=effort, result=result, no_callable_tools=True,
-               no_file_effect=True, refused_unavailable_tool=phase == "restricted-refusal")
+        record(phase=phase, provider=self.provider, model=model, effort=effort, result=result,
+               no_callable_tools=not read_only, no_file_effect=True,
+               refused_unavailable_tool=phase in {"restricted-refusal", "restricted-read-only"},
+               **({"read_and_search_verified": True, "linked_read_refused": True} if read_only else {}))
         return result["output"]
 
 
@@ -527,6 +561,7 @@ def main():
             check(proof.restricted("restricted-downstream") == proof.restricted_output,
                   "restricted: downstream Task produced different typed output")
             proof.restricted("restricted-refusal")
+            proof.restricted("restricted-read-only")
         except RuntimeError as failure:
             record(provider=args.provider, failure=proof.endpoint.failure or str(failure))
             return 1

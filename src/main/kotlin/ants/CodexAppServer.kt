@@ -10,10 +10,10 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit.NANOSECONDS
 import java.util.concurrent.TimeUnit.SECONDS
 
-/** Runs a tool-free Assignment in one local App Server. Its ephemeral thread is valid only in this process. */
+/** Runs an isolated Assignment in one local App Server. Its ephemeral thread is valid only in this process. */
 internal fun AgentLauncher.appServerAssignment(
     task: LockedExternalTask, instance: String, agent: Agent, run: String, cwd: Path, transcript: Transcript.Writer,
-    started: (String) -> Unit, prompt: String, schema: Map<*, *>, judge: AgentLauncher.Judge, level: Level,
+    started: (String) -> Unit, prompt: String, schema: Map<*, *>, judge: AgentLauncher.Judge, level: Level, reads: McpTools?,
 ): Map<*, *> {
     val process = cli("codex", home, APP_SERVER_ARGS).taskIdentity(run, task.activityId, instance)
         .redirectError(ProcessBuilder.Redirect.DISCARD).start()
@@ -28,7 +28,8 @@ internal fun AgentLauncher.appServerAssignment(
             "cwd" to cwd.toAbsolutePath().toString(),
             "approvalPolicy" to "never", "sandbox" to "read-only", "ephemeral" to true,
             "environments" to emptyList<Any>(), "isolatedDynamicTools" to true,
-            "baseInstructions" to "Complete the Assignment from the supplied text. Return the requested Result.",
+            "dynamicTools" to reads?.tools.orEmpty().map { it + ("type" to "function") },
+            "baseInstructions" to "Complete the Assignment using the supplied inputs and available tools. Return the requested Result.",
             "developerInstructions" to agent.instructions,
         ))
         val isolated = thread.path("isolatedDynamicTools")
@@ -45,15 +46,30 @@ internal fun AgentLauncher.appServerAssignment(
             val turnId = exchange.request("turn/start", mapOf(
                 "threadId" to threadId, "outputSchema" to schema, "effort" to level.effort,
                 "input" to listOf(mapOf("type" to "text", "text" to message)),
-            )) { event ->
+            ), allowToolCalls = reads != null) { event ->
                 if (beforeResponse.size == 256) throw AgentLauncher.Failed("Codex App Server sent too many events before acknowledging the turn.")
                 beforeResponse.addLast(event)
             }.path("turn").requiredId("turn")
             var answer: String? = null
+            val calls = mutableSetOf<String>()
             while (true) {
-                val event = beforeResponse.removeFirstOrNull() ?: exchange.read()
+                val event = beforeResponse.removeFirstOrNull() ?: exchange.read(allowToolCalls = reads != null)
                 val params = event.path("params")
                 val method = event.path("method").stringValue("")
+                if (method == TOOL_CALL && reads != null && event.has("id")) {
+                    val call = params.path("callId").stringValue("")
+                    val name = params.path("tool").stringValue("")
+                    val arguments = params.path("arguments")
+                    if (params.path("threadId").stringValue("") != threadId || params.path("turnId").stringValue("") != turnId ||
+                        call.isBlank() || !calls.add(call) || name.isBlank() || !arguments.isObject ||
+                        !params.path("namespace").let { it.isMissingNode || it.isNull }) {
+                        throw AgentLauncher.Failed("Codex App Server sent an invalid tool call for this Assignment.")
+                    }
+                    requireActive(task)
+                    val (text, failed) = reads.call(name, appServerJson.convertValue(arguments, Map::class.java))
+                    exchange.toolResult(event.path("id"), text, failed)
+                    continue
+                }
                 if (method !in TURN_EVENTS) continue
                 val eventThread = params.path("threadId").stringValue("")
                 if (eventThread.isBlank()) throw AgentLauncher.Failed("Codex App Server sent a turn event without a thread id.")
@@ -65,7 +81,7 @@ internal fun AgentLauncher.appServerAssignment(
                         if (eventTurn != turnId) continue
                         val item = params.path("item")
                         val type = item.path("type").stringValue("")
-                        if (type !in TEXT_ITEMS) throw AgentLauncher.Failed("Codex App Server sent an unsupported item in a restricted Assignment.")
+                        if (type !in TEXT_ITEMS && !(reads != null && type == "dynamicToolCall")) throw AgentLauncher.Failed("Codex App Server sent an unsupported item in a restricted Assignment.")
                         if (method != "item/completed" || type != "agentMessage") continue
                         answer = item.path("text").stringValue(null)
                             ?: throw AgentLauncher.Failed("Codex App Server sent a completed message without text.")
@@ -162,14 +178,14 @@ internal class AppServerExchange(private val process: Process) : AutoCloseable {
         if (auth != SubscriptionAuth.SUBSCRIPTION) throw AgentLauncher.Failed("Codex: ${auth.label}. See Settings.")
     }
 
-    fun request(method: String, params: Map<String, Any?>, event: (JsonNode) -> Unit = {}): JsonNode {
+    fun request(method: String, params: Map<String, Any?>, allowToolCalls: Boolean = false, event: (JsonNode) -> Unit = {}): JsonNode {
         val id = ++nextId
         send(mapOf("id" to id, "method" to method, "params" to params))
         val deadline = System.nanoTime() + SECONDS.toNanos(RPC_TIMEOUT_SECONDS)
         while (true) {
-            val response = read(deadline)
+            val response = read(deadline, allowToolCalls)
             val responseId = response.path("id")
-            if (responseId.isMissingNode) {
+            if (responseId.isMissingNode || response.has("method")) {
                 event(response)
                 continue
             }
@@ -180,7 +196,11 @@ internal class AppServerExchange(private val process: Process) : AutoCloseable {
         }
     }
 
-    fun read(deadline: Long? = null): JsonNode {
+    fun toolResult(id: JsonNode, text: String, failed: Boolean) = send(mapOf("id" to id, "result" to mapOf(
+        "success" to !failed, "contentItems" to listOf(mapOf("type" to "inputText", "text" to text)),
+    )))
+
+    fun read(deadline: Long? = null, allowToolCalls: Boolean = false): JsonNode {
         val value = if (deadline == null) lines.take() else {
             val remaining = deadline - System.nanoTime()
             remaining.takeIf { it > 0 }?.let { lines.poll(it, NANOSECONDS) }
@@ -194,7 +214,9 @@ internal class AppServerExchange(private val process: Process) : AutoCloseable {
         val event = runCatching { appServerJson.readTree(line) }.getOrNull()
         if (event == null || !event.isObject || (!event.has("id") && !event.path("method").isString))
             throw AgentLauncher.Failed("Codex App Server sent a malformed session event.")
-        if (event.has("id") && event.has("method"))
+        if (event.has("id") && event.has("method") &&
+            !(allowToolCalls && event.path("method").stringValue("") == TOOL_CALL &&
+                event.path("id").let { it.isString || it.isIntegralNumber }))
             throw AgentLauncher.Failed("Codex App Server requested a tool or approval in a restricted Assignment.")
         return event
     }
@@ -213,6 +235,7 @@ internal class AppServerExchange(private val process: Process) : AutoCloseable {
     private fun Process.exitValueIfReady(): Int? = if (waitFor(1, SECONDS)) exitValue() else null
 }
 
+private const val TOOL_CALL = "item/tool/call"
 private const val RPC_TIMEOUT_SECONDS = 10L
 private val TURN_EVENTS = setOf("item/started", "item/completed", "turn/completed")
 private val TEXT_ITEMS = setOf("userMessage", "agentMessage", "reasoning", "plan", "contextCompaction")

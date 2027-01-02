@@ -5727,7 +5727,7 @@ class BrowserTest : AntsTest() {
     }
 
     @Test
-    fun `the Agent page's chips, Limit rules and added tools save with the original AI provider`() = browse {
+    fun `the Agent page's chips and shared tool Limits save with the original AI provider`() = browse {
         home.resolve("skills/chip-skill").createDirectories().resolve("SKILL.md").writeText("---\nname: chip-skill\ndescription: Chips.\n---\nChip.\n")
         val file = home.resolve("agents").createDirectories().resolve("chipper.md")
         file.writeText("---\nid: a-chip01\nname: chipper\ncli: claude\nskills: gone, kept\ntools: Read\n---\nChip.\n")
@@ -5752,17 +5752,9 @@ class BrowserTest : AntsTest() {
         protected.locator("input[name='limit.ProtectedCommand']").fill("yarn install")
         assertThat(protected.locator("input[name='limit.ProtectedCommand']")).hasAttribute("placeholder", "e.g. yarn install")
 
-        page.fill(".add-tool input", "mcp__github__get_issue")
-        page.click(".add-tool button")
-        assertThat(page.locator(".added")).containsText("An MCP tool.")
-        page.fill(".add-tool input", "AskUserQuestion")
-        page.press(".add-tool input", "Enter")
-        assertThat(page.locator("input[name='tool.AskUserQuestion']")).isChecked()
-        assertThat(page.locator("details.others")).hasAttribute("open", "")
-
         page.click("button[form=agent]")
         eventually {
-            assertEquals("---\nid: a-chip01\nname: chipper\ncli: claude\nskills: kept, chip-skill\ntools: AskUserQuestion, Bash(git log *), Bash(git diff *), ProtectedCommand(yarn install), Read, mcp__github__get_issue\n---\nChip.\n", file.readText())
+            assertEquals("---\nid: a-chip01\nname: chipper\ncli: claude\nskills: kept, chip-skill\ntools: Bash(git log *), Bash(git diff *), ProtectedCommand(yarn install), Read\n---\nChip.\n", file.readText())
         }
 
         page.navigate(url("/agents/chipper"))
@@ -5820,6 +5812,25 @@ class BrowserTest : AntsTest() {
         val file = home.resolve("agents/$name.md")
         eventually { assertEquals("Summarizes supplied input.", Agent(file).description) }
         assertEquals(Level("opus", "max"), Agent(file).launchLevel)
+    }
+
+    @Test
+    fun `the shared picker shows the migrated read-only tools and inactive rules at both widths`() = browse {
+        val file = home.resolve("agents").createDirectories().resolve("read-only-picker.md")
+        file.writeText("---\ncli: codex\nsandbox: read-only\ntools: Read, Glob, Grep, LSP, NotebookEdit\n---\nInspect.\n")
+        for (width in listOf(390, 1440)) {
+            page.setViewportSize(width, 900)
+            page.navigate(url("/agents/read-only-picker"))
+            for (tool in listOf("Read", "Glob", "Grep")) assertThat(page.locator("input[name='tool.$tool']")).isChecked()
+            for (tool in listOf("Write", "Edit", "Bash")) assertThat(page.locator("input[name='tool.$tool']")).not().isChecked()
+            assertThat(page.locator("[name=sandbox], [name='tool.LSP'], [name='tool.NotebookEdit']")).hasCount(0)
+            assertThat(page.getByText("Inactive tools", Page.GetByTextOptions().setExact(false))).isVisible()
+            assertThat(page.getByText("NotebookEdit", Page.GetByTextOptions().setExact(true))).isVisible()
+        }
+        page.fill("#description", "Reads the Assignment files.")
+        page.click("button[form=agent]")
+        eventually { assertContains(file.readText(), "tools: Glob, Grep, Read") }
+        assertContains(file.readText(), "inactive-tools:")
     }
 
     private fun misalignedFields() = (page.evaluate("""() => {

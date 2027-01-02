@@ -47,3 +47,18 @@ verify the matching model and effort on the loopback request.
 | --- | --- | --- | --- |
 | Claude Code 2.1.358 | `claude-sonnet-5-5`, medium | `done`, file value `proof.txt` | Refused, with no file written |
 | Codex 0.180.0 | `gpt-5.4`, low | `done`, file value `proof.txt` | Refused, with no file written |
+
+Ticket [#421](https://github.com/oyvij/ants/issues/421) adds a read-only Assignment to
+each pinned CLI proof. The loopback model requests a file read, name search, content search,
+a linked read, a file creation and a shell write. Each CLI returns a typed Result after the
+three permitted operations and the three refusals. The original file and linked destination
+retain their contents, and the attempted creation leaves no file. The Ants Assignment harness
+also tests the production relay on each adapter, including parent paths and protected files.
+
+The controlled Assignment route grants Ants' read, name search and content search tools
+within its Task directory. A parallel instance can select the shared Run directory as
+its root. A selected tool or Limit outside this slice produces a Task notification. Ants
+retains dormant rules and former sandbox settings for review and converts implicit access
+at startup or import. During the staged rollout, an implicit Codex definition that
+already lists Skills keeps its original integration for work that uses those Skills.
+An Assignment that selects no Skills uses the isolated route.

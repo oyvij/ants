@@ -19,6 +19,7 @@
 @param shell: ants.Shell
 !{val skillIcon = """<svg class="i" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>"""}
 !{val claude = form.cli == "claude"}
+!{val legacyAccess = form.legacyAccess}
 !{val deprecated = models.deprecated(form.model)}
 !{val other = claude && form.model.isNotEmpty() && models.unlisted(form.model)}
 !{val claudeDefault = "default · ${ants.Level.CLAUDE.option(ants.Level.CLAUDE.start)}, or the pinned model's"}
@@ -77,11 +78,9 @@
 @endfor
         <input id="add-skill" name="skills" list="skill-list" placeholder="Add a Skill, e.g. diagnosing-bugs" autocomplete="off">
     </div>
-@if(yours.claude)
     <h3>Your tools</h3>
     <div class="help">Tools you add to this shipped Agent, beside the ones it ships with. An update to Ants keeps them. They only add: every rule Ants denies stays denied, and wherever the Agent is picked its description lists them.</div>
     @template.toolpicker(form = yours.tools, readOnly = false)
-@endif
 </form>
 @endif
 <form id="agent" class="agent" method="post" action="${action}" data-autosave="${draft?.endpoint}" data-version="${draft?.version?.toString()}" data-leaves-draft>
@@ -199,23 +198,23 @@
             </div>
         </fieldset>
     </div>
-    <div class="card"><h3>${if (yours?.claude == true) "Shipped tools" else "What it may do"}</h3>
-        <fieldset data-cli="claude" disabled="${!claude}">
-@if(yours?.claude == true)
-            <div class="help">The tools Ants ships this Agent with. Its Tasks may also use Your tools.</div>
+    <div class="card"><h3>${if (yours != null) "Shipped tools" else "What it may do"}</h3>
+@if(yours != null)
+        <div class="help">The tools Ants ships this Agent with. Its Tasks may also use Your tools.</div>
 @else
-            <div class="help">Tick each tool this Agent may use. Anything unticked is refused: an Agent without <b>Edit</b> and <b>Write</b> can't change code, whatever its Skills say.</div>
+        <div class="help">Choose the tools this Agent may use. An Assignment pauses if Ants cannot enforce a selected tool or Limit for its AI provider.</div>
 @endif
-            @template.toolpicker(form = form, readOnly = readOnly)
-        </fieldset>
-        <fieldset data-cli="codex" disabled="${claude}">
-            <label class="f" for="sandbox">Sandbox</label><div class="help">Codex has no tool list; its sandbox decides what it may touch.</div>
-            <select id="sandbox" name="sandbox">
-@for(sandbox in ants.Agent.SANDBOXES)
-                <option value="${sandbox}" selected="${sandbox == form.sandbox}">${sandbox}${when (sandbox) { "read-only" -> ": reads files, changes nothing"; "workspace-write" -> ": changes files in the Run workspace"; else -> ": anything, anywhere" }}</option>
-@endfor
-            </select>
-        </fieldset>
+@if(legacyAccess?.reviewRequired == true)
+        <p class="warn">Review legacy access. An Assignment cannot start until you confirm the permissions selected here.</p>
+        <div class="help">Saved sandbox <code>${legacyAccess.sandbox}</code>.</div>
+@if(!legacyAccess.tools.isNullOrEmpty())
+        <div class="help">Saved tool rules <code>${legacyAccess.tools.joinToString(", ")}</code>.</div>
+@endif
+@if(!readOnly)
+        <label class="tick"><input type="checkbox" name="review-access"> Use the tool permissions selected here</label>
+@endif
+@endif
+        @template.toolpicker(form = form, readOnly = readOnly)
     </div>
     <div class="card"><h3><label for="instructions">Standing instructions</label></h3><div class="help">Who the Agent is and how it works, whatever the Skills. Markdown; <b>Expand</b> gives you a big editor with a live preview.</div>
         <textarea id="instructions" name="instructions" rows="14" placeholder="e.g. You implement one Ticket at a time, test first, and commit once the suite passes." data-markdown data-tall>${form.instructions}</textarea></div>

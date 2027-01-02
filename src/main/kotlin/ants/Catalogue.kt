@@ -76,7 +76,7 @@ class Agent(val file: Path, text: String = file.readText(), outsideId: String? =
 
     fun launchLevel(taskLevel: Int?, onLevel: Int): Level = if (onLevel == firstLevel(taskLevel)) launchLevel(taskLevel) else ladder.at(onLevel)
 
-    /** What a codex Agent may do instead of tools: its `--sandbox`, one of [SANDBOXES]. */
+    /** The stored legacy sandbox, also used by the remaining implicit Codex Skill route. */
     val sandbox = meta["sandbox"]?.toString() ?: "workspace-write"
 
     /** Offered as a Subagent (`ants-subagent: true`). */
@@ -212,12 +212,21 @@ class Catalogue(@Value("\${ants.home}") private val home: Path, private val sett
 
     val yours = Yours(home.resolve("your-skills"), home.resolve("your-tools"), drafts, ::shipped)
 
-    fun tools(agent: Agent): List<String> = ((agent.tools ?: AgentLauncher.DEFAULT_TOOLS) + yours.tools(agent)).distinct()
+    fun tools(agent: Agent): List<String> {
+        val access = AgentAccess(agent)
+        return if (access.reviewRequired) emptyList()
+        else (access.active + yours.tools(agent).filter(AgentAccess::supported).map(AgentAccess::sharedRule)).distinct()
+    }
 
-    fun subagentTools(agent: Agent): List<String>? = if (yours.tools(agent).isEmpty()) agent.tools else tools(agent)
+    fun subagentTools(agent: Agent): List<String>? =
+        if (agent.tools == null && yours.tools(agent).none(AgentAccess::supported)) null else tools(agent)
 
-    fun description(agent: Agent): String = yours.tools(agent).filter { it !in (agent.tools ?: AgentLauncher.DEFAULT_TOOLS) }
-        .takeIf { it.isNotEmpty() }?.let { "${agent.description} Plus your tools: ${it.joinToString(", ")}.".trim() } ?: agent.description
+    fun description(agent: Agent): String {
+        val access = AgentAccess(agent)
+        if (access.reviewRequired) return agent.description
+        val added = yours.tools(agent).filter(AgentAccess::supported).map(AgentAccess::sharedRule).filterNot { it in access.active }
+        return if (added.isEmpty()) agent.description else "${agent.description} Plus your tools: ${added.joinToString(", ")}.".trim()
+    }
 
     /**
      * The Skills [agent] may use, each as listed (an id, or a name; `*` for every Skill): those it lists, then on a

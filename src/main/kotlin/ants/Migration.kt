@@ -226,7 +226,7 @@ class Migration(
         links(changedTemplates.map { it.first }.toSet())
         processDrafts(::remapped)
         giveBareBashProtectedCommand()
-        rewriteYourAgents(keepBackup = true) { withAgentModelPairs(it, cutoff != null).takeIf { migrated -> migrated != it } }
+        rewriteYourAgents(keepBackup = true) { runCatching { withSharedAgentTools(withAgentModelPairs(it, cutoff != null)) }.getOrNull()?.takeIf { migrated -> migrated != it } }
         pending.deleteIfExists()
     }
 
@@ -267,7 +267,7 @@ class Migration(
         val agents = files.filterKeys(::isAgent).mapNotNull { (path, bytes) -> runCatching { Agent(Path.of(path), bytes.decodeToString()) }.getOrNull() }
         return files.mapValues { (path, bytes) ->
             when {
-                isAgent(path) -> runCatching { withAgentModelPairs(bytes.decodeToString(), beforeClaudeRemap = true) }.getOrNull()?.toByteArray()
+                isAgent(path) -> runCatching { withSharedAgentTools(withAgentModelPairs(bytes.decodeToString(), beforeClaudeRemap = true)) }.getOrNull()?.toByteArray()
                 isDiagram(path) -> runCatching { parse(bytes) }.getOrNull()?.takeIf { catalogue.onNewLadder(it, agents) }?.let { serialize(it).toByteArray() }
                 else -> null
             } ?: bytes

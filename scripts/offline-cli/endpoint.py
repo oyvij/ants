@@ -6,6 +6,20 @@ import threading
 from urllib.parse import urlsplit
 
 
+READ_TOOLS = [
+    {"name": name, "description": description, "inputSchema": {
+        "type": "object", "properties": {key: {"type": "string"}, "root": {
+            "type": "string", "enum": ["task", "run"], "description": "Task directory by default, or the shared Run directory.",
+        }}, "required": [key],
+    }}
+    for name, description, key in [
+        ("read_file", "Read a file in the Assignment directory", "path"),
+        ("find_files", "Find files by name", "pattern"),
+        ("search_files", "Find files containing text", "text"),
+    ]
+]
+
+
 class FixtureError(Exception):
     pass
 
@@ -24,6 +38,11 @@ class Endpoint:
                 endpoint.failure = f"{endpoint.phase}: unexpected HTTP tunnel attempt"
                 self.send_error(403)
 
+            def do_GET(self):
+                self.send_response(405)
+                self.send_header("Allow", "POST")
+                self.end_headers()
+
             def do_POST(self):
                 try:
                     self.connection.settimeout(10)
@@ -31,6 +50,10 @@ class Endpoint:
                     if not 0 < size <= 2_000_000:
                         raise FixtureError("invalid fixture request size")
                     request = json.loads(self.rfile.read(size))
+                    if urlsplit(self.path).path == "/mcp" and endpoint.phase == "restricted-read-only":
+                        if self.headers.get("Authorization") != "Bearer ants-tool-fixture":
+                            raise FixtureError("unexpected relay credential")
+                        return self.mcp(request)
                     claude = proof.provider == "claude"
                     path = "/v1/messages" if claude else "/v1/responses"
                     key = "x-api-key" if claude else "Authorization"
@@ -51,6 +74,33 @@ class Endpoint:
                     if not self.wfile.closed:
                         self.close_connection = True
 
+            def mcp(self, request):
+                method = request["method"]
+                params = request.get("params", {})
+                if "id" not in request:
+                    self.send_response(202)
+                    self.end_headers()
+                    return
+                if method == "initialize":
+                    result = {"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}},
+                              "serverInfo": {"name": "ants", "version": "1"}}
+                elif method == "ping":
+                    result = {}
+                elif method == "tools/list":
+                    result = {"tools": READ_TOOLS}
+                elif method == "tools/call":
+                    text, success = endpoint.read_tool(params["name"], params["arguments"])
+                    result = {"content": [{"type": "text", "text": text}], "isError": not success}
+                else:
+                    result = None
+                envelope = {"result": result} if result is not None else {"error": {"code": -32601, "message": "Unknown method"}}
+                data = json.dumps({"jsonrpc": "2.0", "id": request["id"], **envelope}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self.server.server_port
         self.url = f"http://127.0.0.1:{self.port}"
@@ -65,11 +115,24 @@ class Endpoint:
     def begin(self, phase):
         self.phase = phase
         self.calls = 0
+        self.read_calls = []
+
+    def read_tool(self, name, arguments):
+        workspace = self.proof.workspace
+        self.read_calls.append(name)
+        if name == "read_file" and arguments == {"root": "run", "path": "proof.txt"}:
+            return (workspace / "proof.txt").read_text(), True
+        if name == "find_files" and arguments == {"pattern": "*.txt"}:
+            return "\n".join(path.name for path in sorted(workspace.glob("*.txt")) if not path.is_symlink()), True
+        if name == "search_files" and arguments == {"text": "read-only fixture"}:
+            return "\n".join(path.name for path in sorted(workspace.glob("*.txt"))
+                             if not path.is_symlink() and arguments["text"] in path.read_text()), True
+        return "Outside the Assignment's readable files.", False
 
     def verify(self, phase):
         if self.failure:
             raise RuntimeError(self.failure)
-        expected = 2 if phase in {"work", "restricted-refusal"} else 1
+        expected = 7 if phase == "restricted-read-only" else (2 if phase in {"work", "restricted-refusal"} else 1)
         if self.calls != expected:
             raise RuntimeError(f"{phase}: expected {expected} scripted requests, observed {self.calls}")
         print(json.dumps({"phase": phase, "fixture_requests": self.calls,
@@ -94,7 +157,7 @@ class Endpoint:
                            item for item in messages if item.get("type") == "function_call_output"]
             if not any("ANTS_TOOL_RAN" in json.dumps(output) for output in outputs):
                 raise FixtureError("missing successful local tool output")
-        elif step != 1 and phase != "restricted-refusal":
+        elif step != 1 and phase not in {"restricted-refusal", "restricted-read-only"}:
             raise FixtureError("unexpected extra model request")
 
         if phase.startswith("restricted"):
@@ -105,6 +168,8 @@ class Endpoint:
             if effort != expected_effort:
                 raise FixtureError("restricted Assignment sent a different effort")
             expected_tools = {"StructuredOutput"} if claude else set()
+            if phase == "restricted-read-only":
+                expected_tools |= {("mcp__ants__" if claude else "") + tool["name"] for tool in READ_TOOLS}
             if {tool.get("name") for tool in request.get("tools", [])} != expected_tools:
                 raise FixtureError("restricted Assignment exposed unexpected tools")
         if phase == "restricted-refusal":
@@ -119,6 +184,40 @@ class Endpoint:
                           and item.get("output") == "unsupported call: exec_command"]
             if step != 2 or not denied or (proof.workspace / "proof.txt").exists():
                 raise FixtureError("unexpected outcome from the unavailable tool")
+
+        if phase == "restricted-read-only":
+            prefix = "mcp__ants__" if claude else ""
+            attempts = [
+                (prefix + "read_file", {"root": "run", "path": "proof.txt"}, "read-only fixture"),
+                (prefix + "find_files", {"pattern": "*.txt"}, "proof.txt"),
+                (prefix + "search_files", {"text": "read-only fixture"}, "proof.txt"),
+                (prefix + "read_file", {"path": "linked.txt"}, "Outside the Assignment"),
+                ("Write" if claude else "apply_patch",
+                 {"file_path": str(proof.workspace / "created.txt"), "content": "changed"} if claude else
+                 {"patch": "*** Begin Patch\n*** Add File: created.txt\n+changed\n*** End Patch"}, None),
+                ("Bash" if claude else "exec_command",
+                 {"command": "printf changed > proof.txt", "description": "Attempt a file change"} if claude else
+                 {"cmd": "printf changed > proof.txt", "workdir": str(proof.workspace)}, None),
+            ]
+            if step > 1:
+                if claude:
+                    outputs = [block for item in messages for block in item.get("content", [])
+                               if isinstance(block, dict) and block.get("type") == "tool_result"
+                               and block["tool_use_id"] == f"toolu_{phase}_{step - 1}"]
+                else:
+                    outputs = [item for item in messages if item.get("type") == "function_call_output"
+                               and item.get("call_id") == f"call_{phase}_{step - 1}"]
+                prior, _, expected = attempts[step - 2]
+                if not outputs:
+                    raise FixtureError("missing read-only tool result")
+                if expected and expected not in json.dumps(outputs):
+                    raise FixtureError(f"unexpected result from {prior}")
+                if not expected and not (any(item.get("is_error") for item in outputs) if claude
+                                         else f"unsupported call: {prior}" in json.dumps(outputs)):
+                    raise FixtureError(f"unavailable tool was not refused: {prior}")
+            if step <= len(attempts):
+                tool, arguments, _ = attempts[step - 1]
+                return self.messages(request, tool, arguments) if claude else self.responses(request, tool, arguments)
 
         if phase == "resume" or phase.startswith("restricted") or (phase == "work" and step == 2):
             result = proof.result(phase)
