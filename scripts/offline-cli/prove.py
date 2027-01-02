@@ -393,7 +393,7 @@ class Proof:
                     cli.wait({0})
             self.endpoint.verify(phase)
 
-    def codex(self):
+    def configure_codex(self):
         config = Path(self.env["CODEX_HOME"])
         config.mkdir()
         (config / "config.toml").write_text(f'''
@@ -414,6 +414,8 @@ enabled = false
 [feedback]
 enabled = false
 ''')
+    def codex(self):
+        self.configure_codex()
         thread = None
         for phase in ("work", "resume", "cancel"):
             self.endpoint.begin(phase)

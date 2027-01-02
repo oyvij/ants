@@ -81,6 +81,7 @@ class CodexTest : AntsTest() {
     @Test
     fun `a codex Agent Task runs codex exec on Ants' own codex home, for an implicit legacy Skill definition and completes`() {
         codexTask("model: gpt-5-codex\n")
+        migration.migrate()
         codex.session(
             "draft", started, turn,
             """{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Writing a **short** draft."}}""",

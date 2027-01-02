@@ -53,7 +53,7 @@ internal class AgentAccess(agent: Agent) {
     // The staged exec route remains for existing implicit Codex Skill Tasks.
     val isolated = shared && agent.cli == "codex" || legacyReadOnly ||
         legacyCodex && ("sandbox" in agent.meta || original != null) || agent.cli == "claude" && saved != null
-    val needsMigration = !shared && legacy
+    val needsMigration = !shared && legacy && (isolated || agent.skills.isEmpty())
 
     companion object {
         val READ_TOOLS = listOf("Glob", "Grep", "Read")

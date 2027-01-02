@@ -59,5 +59,6 @@ The controlled Assignment route grants Ants' read, name search and content searc
 within its Task directory. A parallel instance can select the shared Run directory as
 its root. A selected tool or Limit outside this slice produces a Task notification. Ants
 retains dormant rules and former sandbox settings for review and converts implicit access
-at startup or import. The staged exec route can still serve unconverted implicit Codex
-Skill definitions.
+at startup or import. During the staged rollout, an implicit Codex definition that
+already lists Skills keeps its original integration for work that uses those Skills.
+An Assignment that selects no Skills uses the isolated route.

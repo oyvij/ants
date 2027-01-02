@@ -708,12 +708,9 @@ class AgentLauncher(
     private fun restricted(task: LockedExternalTask, agent: Agent): Boolean {
         val properties = task.extensionProperties
         if (properties[RESTRICTED_ASSIGNMENT] == "true" || AgentAccess(agent).isolated) return true
+        if (agent.cli != "codex") return false
         val job = Job(properties::get)
-        if (job.assignment == null || !(job.listed?.isEmpty() ?: agent.skills.isEmpty())) return false
-        if (agent.cli == "codex") return true
-        val tools = catalogue.tools(agent)
-        return tools.isNotEmpty() && tools.all { it in AgentAccess.READ_TOOLS } &&
-            agent.scripts.isEmpty() && properties[SCRIPTS].isNullOrBlank()
+        return job.assignment != null && (job.listed?.isEmpty() ?: catalogue.allowed(agent).isEmpty())
     }
 
     private data class SavedSession(
